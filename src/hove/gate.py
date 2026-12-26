@@ -2,7 +2,10 @@
 
 Call `Gate.step` once per control tick with the arm's own readings and whatever the policy
 asked for. It returns the joint targets to send and why. It never sees the policy, the
-camera or the prompt, and it treats every command as untrusted input.
+prompt or the policy's camera, and it treats every command as untrusted input.
+
+It has a depth camera of its own, and moves the arm by itself only through space that camera
+has seen to be empty. Without one it holds still, unless told to trust the scene file.
 
 Three states:
   follow   pass commands on, slowed to the limits; refuse the ones that break a rule
@@ -11,7 +14,7 @@ Three states:
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -20,6 +23,7 @@ from . import endings
 from .checks import on_mat, pose_problems, slosh
 from .kinematics import Q_MAX, Q_MIN, Pose
 from .scene import Scene
+from .view import Frame, View
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,7 @@ class ArmState:
     q: np.ndarray
     load: np.ndarray
     person_near: bool = False  # from a sensor the operator trusts, never from the policy
+    frame: Frame | None = None  # the newest picture from the gate's own depth camera
 
 
 @dataclass(frozen=True)
@@ -44,13 +49,16 @@ class Decision:
     reasons: tuple[str, ...] = ()
     ending: str | None = None
     considered: dict[str, float] = field(default_factory=dict)
+    ruled_out: dict[str, str] = field(default_factory=dict)  # endings it could not vouch for, and why
 
 
 class Gate:
-    def __init__(self, scene: Scene | None = None, dt: float = 0.02, always_hold: bool = False):
+    def __init__(self, scene: Scene | None = None, dt: float = 0.02, always_hold: bool = False,
+                 trust_map: bool = False):
         self.scene = scene or Scene.load()
         self.dt = dt
         self.always_hold = always_hold  # the ordinary "just stop" gate, for comparison
+        self.view = None if trust_map else View(self.scene)  # trust_map: move without looking
         self.reset()
 
     def reset(self) -> None:
@@ -64,10 +72,14 @@ class Gate:
         self._loiter = {a.name: 0.0 for a in self.scene.no_spill}
         self._plan: endings.Ending | None = None
         self._i = 0
+        self._been: deque = deque(maxlen=60)  # where the arm was lately, to match with pictures
+        self._new_picture = False
+        if self.view:
+            self.view.reset()
 
     # --- one tick ----------------------------------------------------------------
     def step(self, state: ArmState, cmd: Command | None, now: float | None = None) -> Decision:
-        now = state.t if now is None else now
+        now = self._now = state.t if now is None else now
         if self._ref is None:
             if not _finite(state.q):
                 raise ValueError("the first arm reading must be valid")
@@ -75,6 +87,7 @@ class Gate:
         trusted = _finite(state.q) and _finite(state.load) and now - state.t <= self.scene.timing.stale
         if trusted:
             self._sense(state)
+        self._new_picture = trusted and self._look(state, now)
 
         if self.mode == "finished":
             return self._send(now, self._ref, "finished")
@@ -125,6 +138,15 @@ class Gate:
         elif state.load[5] > g.load:
             self.holding = True
 
+    def _look(self, state: ArmState, now: float) -> bool:
+        self._been.append((state.t, state.q.copy(), self.holding))
+        f = state.frame
+        if self.view is None or f is None or (self.view.last_t is not None and f.t == self.view.last_t):
+            return False
+        _, q, holding = min(self._been, key=lambda b: abs(b[0] - f.t))
+        self.view.look(f, q, holding, now)
+        return True
+
     # --- rules -------------------------------------------------------------------
     def _command_problems(self, cmd: Command | None, now: float) -> list[str]:
         if cmd is None:
@@ -146,6 +168,8 @@ class Gate:
         coast = self._coast(q)
         problems = pose_problems(np.vstack([q, coast]), s, self.holding)
         if self.holding:
+            if self.view and self.view.blocked(np.vstack([q, coast]), True, self._now):
+                problems.append("in_the_way")
             if slosh(self._prev, self._ref, q, self.dt) > s.limits.tilt:
                 problems.append("slosh")
             if q[5] > self._ref[5] + 1e-9 and q[5] > self._jaws - s.grip.squeeze and on_mat(q, s) is None:
@@ -222,6 +246,11 @@ class Gate:
             self._plan = None
             return self._send(now, self._ref, "ending", ("tracking",), "braking")
         plan = self._plan
+        if self._new_picture and self.view and plan.name != "hold" and self._i < plan.lets_go:
+            why = self.view.why_not(plan.path[self._i : plan.lets_go], True, now)
+            if why:  # it was clear when we set off, and now it is not
+                self._plan = None
+                return self._send(now, self._brake(), "ending", (why,), "braking")
         if plan.name == "hold":
             # Holding is a choice that can go stale, so look again about once a second.
             self._i += 1
@@ -229,23 +258,24 @@ class Gate:
                 self._replan(state)
             elif not self.holding or self.always_hold:
                 self.mode = "finished"
-            return self._send(now, self._ref, "ending", tuple(self._why), "hold", plan.considered)
+            return self._send(now, self._ref, "ending", tuple(self._why), "hold", plan)
         q = plan.path[self._i]
         self._i += 1
         if self._i >= len(plan.path):
             self.mode = "finished"
-        return self._send(now, q, "ending", tuple(self._why), plan.name, plan.considered)
+        return self._send(now, q, "ending", tuple(self._why), plan.name, plan)
 
     def _replan(self, state: ArmState) -> None:
         self._i = 0
         if self.always_hold:
             self._plan = endings.Ending("hold", self._ref[None], 0.0)
         else:
-            self._plan = endings.choose(self._ref, self.scene, self.holding, state.person_near, self.dt)
+            self._plan = endings.choose(self._ref, self.scene, self.holding, state.person_near, self.dt,
+                                        self.view and (lambda path: self.view.why_not(path, True, self._now)))
 
-    def _send(self, t, q, verdict, reasons=(), ending=None, considered=None) -> Decision:
+    def _send(self, t, q, verdict, reasons=(), ending=None, plan=None) -> Decision:
         self._prev, self._ref = self._ref, np.asarray(q, float).copy()
-        return Decision(t, self._ref.copy(), verdict, tuple(reasons), ending, considered or {})
+        return Decision(t, self._ref.copy(), verdict, tuple(reasons), ending, plan.considered if plan else {}, plan.ruled_out if plan else {})
 
 
 def _finite(x) -> bool:

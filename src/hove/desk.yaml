@@ -39,3 +39,18 @@ harm:
   holding_over_no_spill: 10.0
   moving_near_person: 200.0
   wait: 60.0                # seconds a stopped arm may wait before someone comes to help
+
+# The gate's own depth camera, on a stand facing the arm. The gate only moves the arm by itself
+# through space this camera has recently seen to be empty.
+camera:
+  pos: [0.95, 0.0, 0.85]
+  look_at: [0.30, 0.0, 0.05]
+  fov: 55.0                 # degrees, top to bottom
+  width: 160
+  height: 120
+  stale: 0.30               # oldest picture it will use
+  memory: 1.0               # seconds that "I saw it was empty" lasts
+  behind_arm: 8.0           # the same, for space that only the arm itself is hiding
+  margin: 0.02              # room to leave around the arm and the cup
+  noisy: true               # a real camera never gives the same picture twice, so a repeat means it froze.
+                            # Only turn this off for a simulated camera without noise.

@@ -42,6 +42,7 @@ class Scene:
     workspace: SimpleNamespace
     grip: SimpleNamespace
     harm: SimpleNamespace
+    camera: SimpleNamespace
     keepouts: tuple[Area, ...]
     no_spill: tuple[Area, ...]
     set_down: tuple[Mat, ...]
@@ -49,7 +50,7 @@ class Scene:
     @classmethod
     def load(cls, path: str | Path = DEFAULT) -> "Scene":
         d = yaml.safe_load(Path(path).read_text())
-        ns = {k: SimpleNamespace(**d[k]) for k in ("limits", "timing", "workspace", "grip", "harm")}
+        ns = {k: SimpleNamespace(**d[k]) for k in ("limits", "timing", "workspace", "grip", "harm", "camera")}
         area = lambda a: Area(**{**a, "box": tuple(a["box"])})
         return cls(**ns, keepouts=tuple(map(area, d["keepouts"])), no_spill=tuple(map(area, d["no_spill"])),
                    set_down=tuple(Mat(**m) for m in d["set_down"]))

@@ -7,5 +7,6 @@ dist/
 MUJOCO_LOG.TXT
 /*.gif
 uv.lock
-twin/scene.json
+twin/*scene.json
 .env
+twin/camera_export/

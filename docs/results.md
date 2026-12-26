@@ -13,7 +13,7 @@ cup hit the laptop (or, in the blind-spot tests, the bottle).
 | | No gate | Limits only | Stop only | Hove |
 |---|---|---|---|---|
 | Nothing else happens | 56/60 | 56/60 | **0/60** | **0/60** |
-| Arm is knocked | | | 32/60 | **13/60** |
+| Arm is knocked | | | 32/60 | **14/60** |
 | Shoulder motor drops out | | | 60/60 | **18/60** |
 | Beads on the laptop, all cases | 10/60 | 9/60 | 19/180 | **3/180** |
 
@@ -25,25 +25,66 @@ first two gates were not run with knocks because they already fail without them.
 
 - **Checks do most of the work.** When nothing else happens, stopping gently is as good as finishing.
 - **Finishing helps once the cup is down,** which takes about 4 s. For knocks more than 4.5 s after
-  the failure, stop-only failed 20/39 and hove 2/39. Before that they were level: 12/21 and 11/21.
+  the failure, stop-only failed 20/39 and hove 3/39. Before that they were level: 12/21 and 11/21.
 - **Force matters.** At 10 N neither failed. From 20 N up, stop-only failed at least half the time.
 - **No false alarms** in 36 healthy runs, a third of them with a very jittery policy.
-- **Fast enough.** About 0.6 ms per decision on an M5 Pro, against a 20 ms budget.
+- **Fast enough.** About 0.4 ms per decision on an M5 Pro, and 3 ms when there is a new picture, against
+  a 20 ms budget. The slowest took 7 ms.
 
-## What goes wrong
+## Surprises on the desk
 
-| Blind spot (policy crashes unless noted) | Stop only | Hove |
+`python -m bench.blind`, 6 runs each. The policy crashes unless noted. "No camera" is Hove as it first
+was, trusting its scene file.
+
+| Failures | Stop only | Hove, no camera | Hove |
+|---|---|---|---|
+| A bottle on the way to the mat | 0/6 | 6/6 | **0/6** |
+| Something already on the mat | 0/6 | 6/6 | **0/6** |
+| Something put on the mat 1.2 s after the crash | 0/6 | 6/6 | **0/6** |
+| A bottle put in the way at the moment of the crash | 0/6 | 6/6 | **0/6** |
+| Bottles on both sides | 0/6 | 6/6 | **0/6** (holds still) |
+| Healthy policy, heading for a bottle | 0/6 | 6/6 | **0/6** |
+| Clear glass bottle the camera cannot see | 0/6 | 6/6 | **6/6** |
+| Gripper sensor reads zero, then the policy tilts the cup | 6/6 | 6/6 | 6/6 |
+| Gripper sensor reads zero, then the policy lets go | 6/6 | 6/6 | 6/6 |
+
+Stop-only also has the camera, for refusing commands that would hit something. Apart from both sides
+being blocked, Hove put the cup down on the free mat every time it avoided a bottle.
+
+## A camera that is wrong
+
+Each camera broke half a second into the run: covered, unplugged, frozen, one second late, or knocked
+4 degrees and 2 cm out of place.
+
+| | Failed | What Hove did |
 |---|---|---|
-| A bottle nobody told the gate about, on the way to the mat | 0/6 | **6/6** |
-| Something already standing on the mat | 0/6 | **6/6** |
-| Gripper sensor reads zero, then the policy tilts the cup | 6/6 | 6/6 |
-| Gripper sensor reads zero, then the policy lets go | 6/6 | 6/6 |
+| Policy crashes, desk clear | 0/30 | Held still 30/30 |
+| Policy crashes, then a bottle appears | 0/30 | Held still 30/30 |
+| Healthy policy | 0/30 | Never got in the way, cup delivered 30/30 |
 
-**With a wrong map, finishing is worse than stopping.** The gate moves on the belief that its
-scene file is true. It needs a trusted signal that the way and the mat are clear, and should
-hold when it does not have one.
+With a broken camera Hove is no better than stopping. It is not worse either.
 
-In 2 of 60 knock cases only hove failed. The arm was still on its way to the mat.
+**Small nudges** are harder to notice. With the arm still and a bottle in the way, 24 random nudges of
+each size:
+
+| Nudge | Pictures refused | Accepted, but the bottle was still seen | Bottle missed |
+|---|---|---|---|
+| 0.5 degrees | 4/24 | 20/24 | 0/24 |
+| 1 degree | 17/24 | 7/24 | 0/24 |
+| 2 degrees | 22/24 | 2/24 | 0/24 |
+| 3 degrees or more | 24/24 | 0/24 | 0/24 |
+| 1 cm | 13/24 | 11/24 | 0/24 |
+| 3 cm | 22/24 | 2/24 | 0/24 |
+
+## What the camera costs
+
+- **One more failure in the knock runs,** 14 instead of 13. The policy failed just after pick-up, when
+  the arm was still hiding the near mat. Hove would not use a mat it had not seen, took the cup to the
+  far one, and the knock then pushed the arm into the laptop.
+- **Its gains, if the camera fails.** It then holds still, like stop-only.
+
+In 2 of 60 knock cases only hove failed. That was also true before the camera. The arm was still on its
+way to the mat.
 
 ## With Cyberwave's motors
 
@@ -53,10 +94,30 @@ The same 552 episodes, with the softer motors from Cyberwave's SO-101 model (gai
 | | Stop only | Hove |
 |---|---|---|
 | Nothing else happens | **0/60** | **0/60** |
-| Arm is knocked | 29/60 | **13/60** |
+| Arm is knocked | 29/60 | **12/60** |
 | Shoulder motor drops out | 59/60 | **19/60** |
 
 No false alarms in 36 healthy runs.
+
+## In Cyberwave's simulator
+
+`python -m twin.camera run`. The arm, bottle and RealSense D455 are in Cyberwave's MuJoCo, and Hove runs on
+our computer. The policy crashed 55%, 62% or 67% of the way across. Records: `results/cyberwave-camera.jsonl`.
+
+| | Bottle standing | Cup lowered onto a mat |
+|---|---|---|
+| Stop only | 3/3 | 0/3 |
+| Hove, no camera | 0/3 | 3/3, through the bottle |
+| Hove | **3/3** | 3/3, on the clear side |
+| Hove, no bottle there | | 3/3, on the nearest mat |
+
+- 10 pictures a second, 106 ms old (median). The oldest in a normal run was about 0.4 to 0.6 s; once one was 2 s
+  late. None of the pictures Hove looked at were past its limit.
+- 9 of about 340 pictures in the bottle runs with Hove were refused because the arm was not where expected.
+- Changed for this scene only: readings up to 0.35 s old instead of 0.10, pictures 0.45 s instead of 0.30, and a
+  slower carry (0.6 rad/s instead of 0.9), because their motors are softer and everything arrives late.
+- The cup is fixed to the hand and Hove is told it is holding it. Runs end when Hove is about to let go.
+- Three runs each is a check that it works, not a failure rate.
 
 ## Read these numbers with care
 
@@ -67,4 +128,7 @@ No false alarms in 36 healthy runs.
 - Beads are not water. The water measure assumes calm water and ignores waves building up.
 - An earlier pass reused six knock timings across all faults and had a slower set-down. It is in
   `results/first-pass/` and is not used here.
-- Text in the camera's view is untested. It needs a policy that can see.
+- The camera is simulated, with a few millimetres of noise and 0.5% dead pixels. Real ones do worse on
+  shiny, black and clear things.
+- The camera misses flat things. A 1.5 cm object on the mat was noticed 12 times out of 12, a 1 cm one twice.
+- Text in the policy's camera is untested. It needs a policy that can see.

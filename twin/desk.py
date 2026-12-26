@@ -67,13 +67,14 @@ def remove(cw, environment: str, *names: str) -> None:
         cw.api.src_app_api_environments_delete_environment_procedural_primitives_bulk(environment, Gone.from_dict({"ids": ids}))
 
 
-def put_cup(cw, scene: dict, gate: str, at=None, quat=UPRIGHT) -> None:
-    """Draw the cup in the gripper, or standing with its base at `at`."""
+def put_cup(cw, scene: dict, gate: str, at=None, quat=UPRIGHT, solid=False) -> None:
+    """Draw the cup in the gripper, or standing with its base at `at`. A solid cup can knock things over."""
     from cyberwave.rest import EnvironmentProceduralPrimitiveCreateSchema as One
     environment, name = scene["environment"], f"Cup ({SIDES[gate][0]})"
     remove(cw, environment, name)
     if at is None:
         cup = shape("cylinder", name, (0, 0, 0), radius=CUP_R, height=CUP_H, color="#2563eb")
+        cup["parameters"]["disable_collision"] = not solid
         cup |= dict(attach_to=dict(type="twin_link", twin_uuid=scene["twins"][gate], link="gripper"), attach_offset=IN_HAND)
     else:
         w, x, y, z = quat

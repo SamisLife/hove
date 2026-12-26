@@ -2,8 +2,8 @@
 
 Both sides get the same failure and the same bump. The clip pauses at each key moment.
 
-    python -m bench.film --out docs/images/knock.gif
-    python -m bench.film --blind "bottle in the way" --seed 0 --out docs/images/bottle.gif
+    python -m bench.film --out knock.gif
+    python -m bench.film --blind "bottle in the way" --seed 0 --gates "hove, no camera" hove --out bottle.gif
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ from bench.gates import GATES
 W, H, HEAD, BANNER, GAP, FPS = 476, 390, 70, 56, 8, 20
 INK, SOFT, PAPER, GOOD, BAD = (25, 28, 33), (92, 99, 110), (248, 249, 250), (17, 122, 80), (201, 42, 34)
 LEAD, AFTER = 0.9, 1.0  # seconds shown before the failure and after the bump
-NAMES = {"hove": "With Hove", "stop only": "Just stopping", "no gate": "No gate", "limits only": "Limits only"}
+NAMES = {"hove": "With Hove", "stop only": "Just stopping", "no gate": "No gate", "limits only": "Limits only",
+         "hove, no camera": "Hove without its camera"}
 
 
 def _font(size: int, bold: bool = False):
@@ -81,10 +82,14 @@ def _doing(gate: str, x: dict) -> str:
         return "swung into the bottle"
     if x["spilled"]:
         return "cup tipped, still in the air"
+    if d.ending and d.ending.startswith("set_down") and d.ruled_out:
+        return "bottle seen, using the other side" if d.q[5] < 0.25 else "cup is down, backing away"
     if d.ending and d.ending.startswith("set_down"):
         return "putting the cup down" if d.q[5] < 0.25 else "cup is down, backing away"
-    if d.verdict == "finished" and gate == "hove":
+    if d.verdict == "finished" and gate.startswith("hove"):
         return "cup is down, hand is clear"
+    if gate.startswith("hove") and (d.ending == "braking" or d.verdict == "block"):
+        return "stopping gently first"
     if d.verdict in ("pass", "slow"):
         return "still doing what the AI says"
     return "frozen, still holding the cup"
@@ -161,19 +166,22 @@ def main() -> None:
     where = [("laptop", (232, 352)), ("safe spot", (62, 312)), ("safe spot", (410, 243))]
     first = "1.  An AI is carrying a full cup over a laptop"
     if "bottle" in (a.blind or ""):
-        where, first = [("bottle", (412, 105)), ("laptop", (232, 352))], "1.  Same carry, but with a bottle Hove doesn't know about"
+        where, first = [("bottle", (412, 105)), ("laptop", (232, 352)), ("safe spot", (62, 312))], "1.  Someone left a bottle next to one of the safe spots"
     crashed = a.fault == "crashed policy"
     crash = "2.  The AI crashes" if crashed else f"2.  The AI goes wrong: {a.fault}"
     react = "3.  Each arm is now on its own"
     if a.gates == ["stop only", "hove"]:
         react = "3.  One arm just freezes. Hove puts the cup down." if not a.blind else "3.  One arm just freezes. Hove looks for a safe spot."
+    if a.gates == ["hove, no camera", "hove"]:
+        react = "3.  Both take over and look for a safe spot"
+        NAMES["hove"] = "Hove with its camera"
     pause(-LEAD, 0.8, first, label=where)
     play(-LEAD, 0, 0.7, first, label=where)
     pause(0, 1.0, crash, alarm=True, say="nobody is driving" if crashed else "getting bad commands")
     if a.blind:
         stop = max(f[0][-1]["s"] for f in films)
         play(0, stop, max(1.5, stop / 1.2), react)
-        pause(stop, 3.0, "4.  Hove swung right into it" if "bottle" in a.blind else f"4.  Blind spot: {a.blind}", end=True)
+        pause(stop, 3.0, "4.  Same crash, same bottle" + (", different ending" if len({f[1]["ok"] for f in films}) > 1 else ""), end=True)
     else:
         play(0, a.after_at - 0.06, 2.0, react)
         pause(a.after_at, 0.9, "4.  Someone bumps the arm", alarm=True, bump=True)

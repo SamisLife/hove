@@ -75,7 +75,7 @@ class AlertFeed:
         if d.ending and d.ending != "braking" and self._mode != d.ending:
             self._mode = d.ending
             out.append(dict(name=f"Gate took over: {d.ending.replace(':', ' on ').replace('_', ' ')}", alert_type="gate_ending",
-                            severity="error", metadata={**meta, "harm_by_option": d.considered}))
+                            severity="error", metadata={**meta, "harm_by_option": d.considered, "ruled_out": d.ruled_out}))
         if d.verdict == "finished" and self._mode != "finished":
             # Holding still is what is left when nothing better can be reached, so do not call it safe.
             held, self._mode = self._mode == "hold", "finished"

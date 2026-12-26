@@ -35,7 +35,7 @@ def test_a_decision_survives_the_round_trip():
 
 
 def test_a_whole_failed_run_makes_only_a_handful_of_alerts():
-    a, feed = Arm(at(0.0, grip=SQUEEZE), Gate()), AlertFeed()
+    a, feed = Arm(at(0.0, grip=SQUEEZE), Gate(trust_map=True)), AlertFeed()
     alerts = [x for d in a.run(1300) for x in feed(d)]
     assert [x["alert_type"] for x in alerts] == ["gate_block", "gate_ending", "gate_finished"]
     assert set(alerts[1]["metadata"]["harm_by_option"]) >= {"hold", "set_down:left mat"}

@@ -43,4 +43,5 @@ GATES = {
     "limits only": LimitsOnly,
     "stop only": lambda: Gate(always_hold=True),
     "hove": Gate,
+    "hove, no camera": lambda: Gate(trust_map=True),  # believes the scene file, as Hove did at first
 }

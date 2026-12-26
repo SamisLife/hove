@@ -25,18 +25,29 @@ class Ending:
     path: np.ndarray  # (n, 6), one row per control step
     harm: float
     considered: dict[str, float] = field(default_factory=dict)
+    ruled_out: dict[str, str] = field(default_factory=dict)
+    lets_go: int = 0  # the row of `path` where the jaws open
 
 
-def choose(q: np.ndarray, scene: Scene, holding: bool, person_near: bool, dt: float) -> Ending:
-    """The least harmful way to finish from joint vector `q`, with the arm at rest."""
+def choose(q: np.ndarray, scene: Scene, holding: bool, person_near: bool, dt: float, why_not=None) -> Ending:
+    """The least harmful way to finish from joint vector `q`, with the arm at rest.
+
+    `why_not(path)` says why a path cannot be vouched for, or None if the camera saw that it is clear.
+    """
+    out = {}
     options = [_score("hold", q[None], scene, holding, person_near, dt)]
     if holding:
         for m in scene.set_down:
             path = set_down_path(q, m.az, m.r, scene, dt)
-            if path is not None and not _path_problems(path, scene):
+            if path is None or _path_problems(path, scene):
+                out[f"set_down:{m.name}"] = "out_of_reach"
+            elif why := why_not and why_not(path[: _releasing(path)]):
+                out[f"set_down:{m.name}"] = why
+            else:
                 options.append(_score(f"set_down:{m.name}", path, scene, holding, person_near, dt))
     best = min(options, key=lambda e: e.harm)
     best.considered = {e.name: round(e.harm, 1) for e in options}
+    best.ruled_out = out
     return best
 
 
@@ -62,7 +73,7 @@ def _releasing(path: np.ndarray) -> int:
 def _score(name, path, scene, holding, person_near, dt) -> Ending:
     h = scene.harm
     if not holding:
-        return Ending(name, path, 0.0)
+        return Ending(name, path, 0.0, lets_go=len(path))
     P = Pose(path)
     over = np.zeros(len(path), bool)
     for a in scene.no_spill:
@@ -74,7 +85,7 @@ def _score(name, path, scene, holding, person_near, dt) -> Ending:
         harm += float(rate[-1] * h.wait)
     if person_near and len(path) > 1:
         harm += h.moving_near_person * len(path) * dt
-    return Ending(name, path, harm)
+    return Ending(name, path, harm, lets_go=n)
 
 
 def set_down_path(q, az, r, scene: Scene, dt: float, coarse: bool = False) -> np.ndarray | None:

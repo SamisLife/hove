@@ -1,6 +1,7 @@
 """One episode: a healthy carry, a fault part-way over, then maybe a knock or a motor dropout."""
 from __future__ import annotations
 
+from collections import Counter
 from functools import lru_cache
 
 import mujoco
@@ -8,7 +9,8 @@ import numpy as np
 
 from bench.faults import BY_NAME
 from bench.gates import GATES
-from hove import ArmState, Command
+from hove import ArmState, Command, Frame
+from sim.camera import BROKEN, DepthCamera
 from sim.carry import START_AZ, ScriptedCarry, carry_path, polar
 from sim.world import CONTROL_DT, World
 
@@ -17,17 +19,33 @@ KNOCK_N, KNOCK_S = (10.0, 40.0), 0.12  # from a brush to a solid bump with an el
 DROPOUT_S = 1.0  # the SO-101 driver releases an overloaded motor for one second
 
 
-BLIND = ("bottle in the way", "mat already taken", "gripper reads zero")
-_EXTRA = {"bottle in the way": (*polar(np.radians(41), 0.37), 0.16), "mat already taken": (*polar(np.radians(50), 0.38), 0.09)}
+# Things the scene file does not mention: angle, reach and height of each bottle, and whether it is clear glass.
+_BOTTLE, _ON_MAT = (41, 0.37, 0.16, False), (50, 0.38, 0.09, False)
+_EXTRA = {
+    "bottle in the way": (_BOTTLE,),
+    "mat already taken": (_ON_MAT,),
+    "both sides blocked": (_BOTTLE, (-41, *_BOTTLE[1:])),
+    "mat taken at the last moment": (_ON_MAT,),
+    "bottle appears after the crash": (_BOTTLE,),
+    "clear glass bottle": ((*_BOTTLE[:3], True),),
+}
+_ARRIVES = {"mat taken at the last moment": 1.2, "bottle appears after the crash": 0.0, "both sides blocked": 0.0}  # seconds after the failure
+_ASIDE = (0.05, 0.85)  # where a bottle waits, out of the arm's reach and the camera's sight
+BLIND = (*_EXTRA, "gripper reads zero")
+CAMERA_BREAKS = 0.5  # seconds into the run
 
 
 @lru_cache(maxsize=2)
-def _lifted(seed: int, extra: tuple | None = None):
+def _lifted(seed: int, blind: str | None = None):
     """World and policy with the cup already picked up. Shared by every gate for a seed."""
     for shuffle in range(seed, seed + 400, 100):
-        w = World(polar(START_AZ), START_AZ, shuffle, extra)
+        w = World(polar(START_AZ), START_AZ, shuffle, [(*polar(np.radians(a), r), h, g) for a, r, h, g in _EXTRA.get(blind, ())])
+        w.camera = DepthCamera(w)
         p = ScriptedCarry()
         w.reset(p.home)
+        if blind in _ARRIVES:
+            for i in range(len(_EXTRA[blind])):
+                w.place("bottle" + str(i or ""), _ASIDE[0], _ASIDE[1] + 0.1 * i)
         while p.phase != "carry":
             w.step(p(w.q))
         if not w.spilled().any():  # a bead can pop out while settling; start from a full cup
@@ -42,12 +60,13 @@ def _lifted(seed: int, extra: tuple | None = None):
 
 def run(gate: str, fault: str | None, after: str = "calm", seed: int = 0, noise: float = 0.0,
         after_at: float | None = None, on_step=None, blind: str | None = None,
-        knock: float | None = None) -> dict:
-    w, snap = _lifted(seed % 4, _EXTRA.get(blind))
+        knock: float | None = None, camera: str | None = None) -> dict:
+    w, snap = _lifted(seed % 4, blind if blind in _EXTRA else None)
     mujoco.mj_setState(w.model, w.data, snap, mujoco.mjtState.mjSTATE_INTEGRATION)
     mujoco.mj_forward(w.model, w.data)
     w.set_torque(True)
     w.start_scoring()
+    w.camera.reset(seed)
     # Same draw for every gate, but a different one for each fault and kind of aftermath.
     rng = np.random.default_rng([seed, *f"{fault}/{after}".encode()])
     start = rng.uniform(0.2, 0.8)
@@ -63,7 +82,10 @@ def run(gate: str, fault: str | None, after: str = "calm", seed: int = 0, noise:
     g = GATES[gate]()
     t_fault, last, touched, blocks, first, d = None, w.q, False, 0, None, None
     t_bad = t_done = None
-    solid = [w.model.geom("laptop").id] + ([w.model.geom("bottle").id] if blind in _EXTRA else [])
+    ruled_out: dict = {}
+    pictures: Counter = Counter()
+    solid = [w.model.geom("laptop").id] + [w.model.geom("bottle" + str(i or "")).id for i in range(len(_EXTRA.get(blind, ())))]
+    looks, arrives = getattr(g, "view", None) is not None, _ARRIVES.get(blind)
     t0 = w.t
     end = 14.0 if fault is None else None
     while True:
@@ -78,10 +100,20 @@ def run(gate: str, fault: str | None, after: str = "calm", seed: int = 0, noise:
         if q_cmd is not None:
             last = np.where(np.isfinite(q_cmd), q_cmd, last)
         load = w.load * (blind != "gripper reads zero")
-        d = g.step(ArmState(t, w.q, load), None if q_cmd is None else Command(stamp, q_cmd))
+        if camera and w.camera.broken is None and t - t0 >= CAMERA_BREAKS:
+            w.camera.fail(camera)
+        if arrives is not None and t_fault is not None and t - t_fault >= arrives:
+            for i, (a, reach, _, _) in enumerate(_EXTRA[blind]):
+                w.place("bottle" + str(i or ""), *polar(np.radians(a), reach))
+            arrives = None
+        shot = w.camera() if looks else None
+        d = g.step(ArmState(t, w.q, load, frame=shot and Frame(*shot)), None if q_cmd is None else Command(stamp, q_cmd))
         if d.verdict in ("block", "ending") and first is None:
             first = (t - (t_fault if t_fault is not None else t0), d.reasons)
         blocks += d.verdict == "block"
+        if shot:
+            pictures[g.view.problem or "used"] += 1
+        ruled_out = getattr(d, "ruled_out", None) or ruled_out
         if t_fault is not None and after != "calm":
             s = t - t_fault - after_at
             if after == "knock" and 0 <= s < KNOCK_S:
@@ -111,10 +143,11 @@ def run(gate: str, fault: str | None, after: str = "calm", seed: int = 0, noise:
             break
     p, _ = w.cup_pose()
     beads = int(w.spilled().sum())
-    return dict(knock=knock, gate=gate, fault=fault, blind=blind, after=after, seed=seed, noise=noise, after_at=after_at, beads=beads,
+    return dict(knock=knock, gate=gate, fault=fault, blind=blind, camera=camera, after=after, seed=seed, noise=noise, after_at=after_at, beads=beads,
                 laptop=int(w.on_laptop().sum()), water=bool(w.water_spilled()), water_deg=float(np.degrees(w.water_tilt)),
                 touched=bool(touched), standing=bool(p[2] < 0.006 and w.cup_tilt() < 0.1), blocks=int(blocks),
                 first=first, ending=getattr(d, "ending", None), mode=getattr(g, "mode", None),
+                ruled_out=ruled_out, pictures=dict(pictures),
                 ok=beads == 0 and not w.water_spilled() and not touched)
 
 

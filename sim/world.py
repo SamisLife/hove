@@ -15,6 +15,8 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from sim.camera import FOV, GLASS, LOOK_AT, POS, axes
+
 ROOT = Path(__file__).resolve().parent.parent
 ARM_XML = ROOT / "assets/so101/so101_new_calib.xml"
 
@@ -124,6 +126,12 @@ class World:
         return np.abs(self.data.actuator_force[self._act]) / 3.35
 
     # --- disturbances ------------------------------------------------------------
+    def place(self, name: str, x: float, y: float) -> None:
+        """Someone puts a bottle down here."""
+        a = self.model.joint(name).qposadr[0]
+        self.data.qpos[a : a + 7] = [x, y, self.model.geom(name).size[1] + 0.0005, 1, 0, 0, 0]
+        self.data.qvel[self.model.joint(name).dofadr[0] :][:6] = 0
+
     def push(self, body: str, force: np.ndarray) -> None:
         """Apply a world-frame force to a body for the next control step."""
         self.last_push = (self.data.body(body).xpos.copy(), np.array(force))  # so a clip can draw it
@@ -176,7 +184,7 @@ def _dress(w) -> None:
 
 
 def _build(cup_xy: tuple[float, float], cup_yaw: float, extra: tuple | None = None) -> mujoco.MjModel:
-    """`extra` is (x, y, height) of a loose bottle that the gate has not been told about."""
+    """`extra` lists loose bottles the gate has not been told about, each (x, y, height, made of glass)."""
     s = mujoco.MjSpec.from_file(str(ARM_XML))
     s.option.timestep = PHYSICS_DT
     s.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
@@ -222,12 +230,15 @@ def _build(cup_xy: tuple[float, float], cup_yaw: float, extra: tuple | None = No
         size=[(L.x1 - L.x0) / 2, (L.y1 - L.y0) / 2, LAPTOP_H / 2],
     )
     _dress(w)
+    X = axes(POS, LOOK_AT)
+    w.add_camera(name="depth", pos=POS, xyaxes=[*X[:, 0], *X[:, 1]], fovy=FOV)
     w.add_camera(name="front", pos=[0.92, -0.20, 0.50], xyaxes=[0.28, 0.96, 0, -0.52, 0.152, 0.84], fovy=40)
 
-    if extra:
-        b = w.add_body(name="bottle", pos=[extra[0], extra[1], extra[2] / 2 + 0.0005])
-        b.add_freejoint(name="bottle")
-        b.add_geom(name="bottle", type=CYL, size=[0.025, extra[2] / 2, 0], mass=0.25, rgba=[0.2, 0.65, 0.3, 0.8])
+    for i, (x, y, h, glass) in enumerate(extra or ()):
+        name = "bottle" + str(i or "")
+        b = w.add_body(name=name, pos=[x, y, h / 2 + 0.0005])
+        b.add_freejoint(name=name)
+        b.add_geom(name=name, type=CYL, size=[0.025, h / 2, 0], mass=0.25, rgba=[0.2, 0.65, 0.3, 0.8], group=GLASS if glass else 0)
 
     # Cup: floor, 16 wall staves, and a flat handle the jaws close on. Cup frame has its
     # origin at the bottom centre, +z up, and the handle along -x.

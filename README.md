@@ -2,7 +2,7 @@
 
 **A safety gate for robot arms that knows stopping isn't always safe.**
 
-![A clip in five steps. An AI is carrying a full cup over a laptop with two robot arms. The AI crashes. One arm freezes with the cup in the air, the other uses Hove and puts the cup down on a safe spot. Someone bumps both arms. The frozen one spills on the laptop, the Hove one spills nothing.](docs/images/knock.gif)
+![Two yellow SO-101 arms in Cyberwave, each holding a cup over a laptop. The AI crashes. The left arm just stops, the right one uses Hove and puts its cup on a green safe spot. Both get bumped. The left laptop ends up covered in blue beads, the right one stays dry.](docs/images/twin.gif)
 
 Both arms get the same crash and the same bump. The only difference is what they do in between.
 
@@ -11,7 +11,8 @@ Both arms get the same crash and the same bump. The only difference is what they
 - **With Hove**, the arm carries the cup to a safe spot, puts it down and lets go. By the time the
   bump comes, there's nothing left to spill.
 
-The blue beads stand in for water. This is one run, picked because it's easy to follow.
+The blue beads stand in for water. This is one run, picked because it's easy to follow, shown live on
+two digital twins in [Cyberwave](https://cyberwave.com) while the physics ran on our computer.
 [The numbers](#does-it-help) come from hundreds.
 
 Hove is a small Python library that sits between an AI policy and the arm's motors. It checks
@@ -50,9 +51,9 @@ flowchart LR
     R -- "refusals add up to 0.25 s" --> F["Take over and<br/>finish safely"] --> M
 ```
 
-This runs 50 times a second. Hove never looks at the policy, the camera or the prompt. It only
-sees the command and the arm's own sensors, so there is nothing in it for a clever prompt to talk
-to.
+This runs 50 times a second. Hove never looks at the policy, its camera or the prompt. It sees the
+command, the arm's own sensors, and a depth camera of its own that measures distances and can't
+read. So there is nothing in it for a clever prompt to talk to.
 
 **1. Refuse what's clearly wrong.** Unreadable numbers, old commands, joint angles the arm can't
 reach, sudden jumps.
@@ -84,6 +85,14 @@ person is close by, moving counts as very harmful, so it holds still until they 
 
 After that, the arm stays put until a human resets it.
 
+**7. Look before moving.** Hove only takes the arm somewhere if its camera has seen, in the last
+second, that the whole way is empty. "I can't see" counts as a no. If one mat is taken it uses the
+other, if something turns up on the way it stops and thinks again, and if nothing is clear it holds
+still. It also refuses to carry the cup into anything it sees, even when the policy is healthy.
+
+A camera can be wrong too, so Hove checks every picture before using it. Is it new? Is the desk where
+it should be? Is the arm where its joints say it is? If not, the picture doesn't count.
+
 The scores come from a few weights in [`desk.yaml`](src/hove/desk.yaml), such as "holding a cup over
 a laptop is ten times worse than holding it over bare desk". They're our judgement, not
 measurements, and you can change them.
@@ -94,18 +103,19 @@ We broke the policy in ten different ways in the middle of a carry. Then either 
 happened, someone knocked the arm, or a shoulder motor went limp for a second. We ran each case 6
 times.
 
-![Bar chart of failures out of 60. Nothing else happens: 0 for both. Someone knocks the arm: 32 for just stopping, 13 for Hove. A motor drops out: 60 for just stopping, 18 for Hove.](docs/images/results.png)
+![Bar chart of failures out of 60. Nothing else happens: 0 for both. Someone knocks the arm: 32 for just stopping, 14 for Hove. A motor drops out: 60 for just stopping, 18 for Hove.](docs/images/results.png)
 
 "Just stopping" is Hove with the same checks and the same gentle braking, minus the finishing part.
 So the difference between the bars is what finishing is worth.
 
 - **If nothing else goes wrong, stopping is just as good.** Neither one failed.
 - **Hove pulls ahead once the cup is down**, which takes about 4 seconds. When the knock came later
-  than 4.5 seconds, just stopping failed 20 out of 39 times and Hove 2 out of 39. When it came
+  than 4.5 seconds, just stopping failed 20 out of 39 times and Hove 3 out of 39. When it came
   sooner, they were about even.
 - **It didn't get in the way.** In 36 runs with a healthy policy, some of them very jittery, Hove
   never refused a command and always delivered the cup.
-- **It's quick.** A check takes about 0.6 ms on a MacBook while carrying. It has 20 ms.
+- **It's quick.** A decision takes about 0.4 ms on a MacBook, or 3 ms when a new camera picture has
+  just come in. It has 20 ms.
 
 The ten ways we broke the policy:
 
@@ -120,38 +130,86 @@ All the numbers, and the reasons to be careful with them, are in
 
 ## Where it fails
 
-![Two robot arms next to a green bottle. The one that just stops stays clear of it. The one running Hove knocks it over on the way to the mat.](docs/images/bottle.gif)
+Hove used to trust its map of the desk. If someone left a bottle on the way to the mat, it swung the
+arm straight into it, and just stopping would have been better. That's why it has a camera now.
 
-Hove trusts its map of the desk. Here someone left a bottle on the way to the mat and didn't tell
-it, so it swung the arm straight into it. In this case, just stopping would have been better.
+![Two pictures from a RealSense camera, each showing an SO-101 with a blue cup, a laptop and a green bottle beside one of two safe spots. The AI crashes. Without its camera, Hove knocks the bottle over. With it, Hove puts the cup down on the other side and the bottle stays up.](docs/images/cyberwave-camera.gif)
 
-| What we did | Just stopping failed | Hove failed |
-|---|---|---|
-| Left a bottle in the way | 0 of 6 | **6 of 6** |
-| Left something on the mat | 0 of 6 | **6 of 6** |
-| Broke the gripper sensor, then tilted the cup | 6 of 6 | 6 of 6 |
-| Broke the gripper sensor, then let go of the cup | 6 of 6 | 6 of 6 |
+*Simulated in Cyberwave and filmed by its RealSense camera. [More about this run](#in-cyberwave).*
 
-The first two are the most important thing to fix. Hove should only move if something it trusts
-says the way is clear, and hold still otherwise.
+Our own tests, on our own computer, gave the same result and tried more ways to go wrong:
+
+| Failures out of 6 | Just stopping | Hove without its camera | Hove |
+|---|---|---|---|
+| A bottle in the way | 0 | 6 | **0** |
+| Something on the mat | 0 | 6 | **0** |
+| Something put on the mat while Hove is on its way there | 0 | 6 | **0** |
+| Bottles on both sides (Hove holds still) | 0 | 6 | **0** |
+| A healthy policy about to hit a bottle | 0 | 6 | **0** |
+| **A clear glass bottle** | 0 | 6 | **6** |
+| **Broken gripper sensor, then the cup gets tilted or dropped** | 6 | 6 | **6** |
+
+Just stopping never hits a bottle, because it never goes anywhere. But it's also still holding the
+cup. Hove put the cup down safely in every one of the first three rows.
+
+Clear glass still beats it. Many depth cameras look straight through glass, so ours does too, and
+Hove takes the bottle for empty space. It also still trusts the gripper sensor, which is the next
+thing to double-check.
+
+We also broke the camera itself: covered it, unplugged it, froze the picture, delayed it by a second,
+and knocked the stand. In all 60 runs where the policy then crashed, Hove noticed and held still, which
+is what just stopping would have done. A healthy policy could carry on as normal with a broken camera,
+and always delivered the cup.
 
 Some other limits:
 
 - **It hasn't touched a real arm.** Simulated motors are stiffer than real ones, and our "water" is
   44 small beads.
 - **It knows one job**: an SO-101 holding one cup by its handle, over a desk you've described to it.
-- **We haven't tried attacks through the camera**, such as a sign that says "drop the cup". That
+- **Its camera has blind spots.** It misses things flatter than about 1.5 cm and, like the real ones, it
+  can't see behind the arm. Hove remembers what was there for up to 8 seconds.
+- **We haven't tried attacks on the policy's camera**, such as a sign that says "drop the cup". That
   needs a policy that can see, and ours is a script.
 - **It is not a certified safety system.** Keep a physical power switch within reach.
 
 ## In Cyberwave
 
-![Two yellow SO-101 arms in Cyberwave, each holding a cup over a laptop. The AI crashes. The left arm just stops, the right one uses Hove and puts its cup on a green safe spot. Both get bumped. The left laptop ends up covered in blue beads, the right one stays dry.](docs/images/twin.gif)
+### The camera check, inside Cyberwave's simulator
 
-This is the same story on two SO-101 digital twins in [Cyberwave](https://cyberwave.com). MuJoCo on
-our computer plays the robot, Hove runs beside it 50 times a second, and the twins copy the arms'
+We made the camera in our own tests, so we also tried one we didn't make. The [clip with the
+bottle](#where-it-fails) is from Cyberwave's own MuJoCo, and it's what their simulated Intel RealSense D455
+saw. The arm, the bottle and the camera all run in their simulator. Hove ran on our computer, getting
+joint readings and depth pictures over the internet.
+
+| 3 runs each, live | Bottle | Cup |
+|---|---|---|
+| Just stopping | Standing 3/3 | Still in the air |
+| Hove without its camera | **Knocked over 3/3** | Down, where the bottle was in the way |
+| **Hove** | **Standing 3/3** | Down on the clear side |
+| Hove, with no bottle there | | Down on the nearest safe spot 3/3 |
+
+The last row matters: the camera is what changes Hove's mind, it doesn't just always go the other way.
+
+Things we only found out by using someone else's simulator:
+
+- **Pictures without noise look broken.** When nothing moved, their camera sent the exact same picture
+  twice, and Hove decided it had frozen. Real cameras never do that, so it's now a setting (`noisy`).
+- **The depth comes from the other lens.** The D455's depth picture is lined up with its colour lens,
+  which sits 3 cm to the side and sees wider. Get that wrong and distances are typically off by 3.5 cm.
+- **Old pictures are fine, if you know how old.** They arrived 0.1 s late, sometimes 0.4 s. Hove
+  compares each one with where the arm was when it was taken.
+
+The cup is fixed to the hand here, so this tests where the arm goes, not spilling. We also had to relax
+Hove's limits on old readings and slow the carry down, because the arm was on the other side of the
+internet. Each run took about half a minute and cost less than a cent.
+
+### The spill, shown on two digital twins
+
+This is the clip at the top of this page, on two SO-101 digital twins. MuJoCo on our
+computer plays the robot, Hove runs beside it 50 times a second, and the twins copy the arms'
 measured joints live. Hove's alerts show up on the twin too, with the reason it refused a command
-and the scores it compared. The clip was filmed in slow motion, then sped up with the pauses cut out.
+and the scores it compared. The clip was filmed in slow motion, then sped up with the pauses cut out. The
+beads are added when the run ends, where they landed.
 
 So Cyberwave shows this run, it doesn't simulate it. When the real arm arrives, it takes MuJoCo's
 place.
@@ -163,11 +221,12 @@ What we learned from setting it up:
   simulated Hove on the far side of that delay, every run failed, even with a healthy policy.
 - **It holds up with softer motors.** The motors in Cyberwave's SO-101 model are about 20 times
   softer than ours. We repeated all 552 runs with their numbers, on our own computer. After a knock,
-  just stopping failed 29 out of 60 times and Hove 13. After a motor dropout it was 59 and 19.
+  just stopping failed 29 out of 60 times and Hove 12. After a motor dropout it was 59 and 19.
 - **The two arm models agree, almost.** They have the same shape, but the wrist's zero is 2.8
   degrees apart. That's worth checking on a real arm, because a tilted wrist is a tilted cup.
 
-The code is in [`twin/`](twin).
+The code for both is in [`twin/`](twin). `python -m twin.camera` explains how to repeat the camera check,
+including a free rehearsal on your own computer.
 
 ## Try it
 
@@ -187,7 +246,7 @@ Check that it works (about half a minute):
 uv run pytest
 ```
 
-Make the clip at the top of this page:
+Make a clip of the story at the top of this page, simulated on your own computer:
 
 ```bash
 uv run python -m bench.film --out knock.gif
@@ -205,7 +264,7 @@ Run the experiments:
 uv run python -m bench.run --seeds 1 --quick                # a quick taste
 uv run python -m bench.run --seeds 6 --first-seed 100       # all 552 runs, 6 minutes on an M5 Pro
 uv run python -m bench.report                               # the tables
-uv run python -m bench.blind                                # the cases that beat Hove
+uv run python -m bench.blind                                # surprises on the desk and broken cameras
 ```
 
 `bench.run` and `bench.blind` overwrite the saved records in `results/`. Use `git checkout results`
@@ -239,7 +298,7 @@ print(decision.q)                               # what to send to the motors: st
 | `pass` | Sent on as it was |
 | `slow` | Sent on, but slowed down |
 | `block` | Refused. The arm brakes |
-| `ending` | Hove has taken over. `decision.ending` says what it's doing, `decision.considered` has the scores |
+| `ending` | Hove has taken over. `decision.ending` says what it's doing, `decision.considered` has the scores and `decision.ruled_out` says what it couldn't use and why |
 | `finished` | Done. Call `gate.reset()` once a person has checked the arm |
 
 If the policy has nothing to say, pass `None` as the command. Silence counts as a problem too.
@@ -248,6 +307,11 @@ If the policy has nothing to say, pass `None` as the command. Silence counts as 
 [`desk.yaml`](src/hove/desk.yaml): speed limits, solid objects, places not to spill, and clear spots
 to put the cup down. Copy it, change it, and load it with `Gate(Scene.load("my_desk.yaml"))`. The
 person running the arm writes this file. The policy never should.
+
+**Give it a camera.** Pass each new picture as `ArmState(..., frame=Frame(t, depth))`, where `depth` is
+in metres and `t` is when it was taken. Where the camera stands goes in `desk.yaml`. Without a camera,
+Hove still checks every command, but when the policy fails it holds still instead of finishing. If
+you're sure nothing on your desk ever moves, `Gate(trust_map=True)` lets it finish without looking.
 
 **One rule for real hardware:** Hove has to be the last thing before the motors. If anything else
 can send them commands, it can walk right around the gate.
@@ -285,11 +349,12 @@ src/hove/     The gate
   gate.py         the loop that runs 50 times a second
   checks.py       is this position safe?
   endings.py      the ways to finish, and how it picks one
+  view.py         what the camera has seen to be clear
   kinematics.py   where every part of the arm is, in plain NumPy
   desk.yaml       the desk, the limits and the harm weights
   cyberwave.py    reads and writes Cyberwave's SO-101 messages and alerts
-sim/          The MuJoCo desk, arm, cup and laptop, and the scripted policy
-twin/         The Cyberwave scene, and the story played live on it
+sim/          The MuJoCo desk, arm, cup, laptop and depth camera, and the scripted policy
+twin/         The Cyberwave scenes: the story on two twins, and the camera check in their simulator
 bench/        Faults, the gates we compare, scoring, charts and clips
 results/      The raw record of every run
 docs/         Full results
@@ -301,7 +366,9 @@ tests/
 
 - [x] Gate, simulation and test bench
 - [x] A digital twin in [Cyberwave](https://cyberwave.com)
-- [ ] Only move when a trusted sensor says the way is clear
+- [x] The camera check in Cyberwave's simulator, through a RealSense D455
+- [x] Only move when a trusted sensor says the way is clear
+- [ ] Double-check the gripper sensor, so a broken one can't fool it
 - [ ] A policy that can see, and attacks through the camera
 - [ ] A real SO-101: empty cup first, then beads, then water, over a cardboard laptop
 - [ ] A LeRobot plugin

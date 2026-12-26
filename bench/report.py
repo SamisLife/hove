@@ -26,7 +26,7 @@ def main() -> None:
         by[r["gate"], r["after"]].append(r)
         by[r["gate"], GROUP[r["fault"]]].append(r)
         by[r["gate"], r["fault"]].append(r)
-    cols = list(GATES)
+    cols = [g for g in GATES if any(r["gate"] == g for r in R)]
     print("Spilled or hit the laptop (failures / episodes)\n\n| | " + " | ".join(cols) + " |\n|---|" + "---|" * len(cols))
     for k in [*AFTER, *FAULTS, *[f for g in FAULTS.values() for f in g]]:
         print(f"| {k} | " + " | ".join(rate(by[g, k]) for g in cols) + " |")

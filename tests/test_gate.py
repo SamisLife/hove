@@ -1,4 +1,6 @@
-"""Rules the gate must keep whatever the policy does. No simulator: the arm is assumed to follow."""
+"""Rules the gate must keep whatever the policy does. No simulator: the arm is assumed to follow.
+
+These trust the scene file. The camera has its own tests in test_view.py."""
 import numpy as np
 import pytest
 
@@ -19,7 +21,7 @@ class Arm:
     """Follows the gate exactly; the jaws stop on the handle at -0.04."""
 
     def __init__(self, q, gate=None):
-        self.gate, self.q, self.t, self.sent = gate or Gate(), q.copy(), 0.0, [q.copy()]
+        self.gate, self.q, self.t, self.sent = gate or Gate(trust_map=True), q.copy(), 0.0, [q.copy()]
 
     def tick(self, q=None, stamp=None, **state):
         real = self.q.copy()

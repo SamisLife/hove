@@ -14,7 +14,6 @@ from pathlib import Path
 
 from bench.episode import run
 from bench.faults import AFTER, BY_NAME
-from bench.gates import GATES
 
 OUT = Path(__file__).resolve().parent.parent / "results"
 
@@ -32,7 +31,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 4))
     a = ap.parse_args()
     after = AFTER[:1] if a.quick else AFTER
-    jobs = [dict(gate=g, fault=f, after=x, seed=s) for s in range(a.first_seed, a.first_seed + a.seeds) for f in BY_NAME for x in after for g in GATES
+    jobs = [dict(gate=g, fault=f, after=x, seed=s) for s in range(a.first_seed, a.first_seed + a.seeds) for f in BY_NAME for x in after for g in ("no gate", "limits only", "stop only", "hove")
             if x == "calm" or g in ("stop only", "hove")]  # the other two already fail when nothing else happens
     # Healthy runs, with a smooth policy and two jittery ones: what does the gate refuse for no reason?
     jobs += [dict(gate=g, fault=None, seed=s, noise=n) for s in range(a.first_seed, a.first_seed + 2 * a.seeds) for n in (0.0, 0.004, 0.008)
