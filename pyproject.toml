@@ -1,0 +1,27 @@
+[project]
+name = "hove"
+version = "0.0.1"
+description = "A safety gate between an AI policy and a robot arm's motors that ends unsafe motion safely instead of just stopping."
+requires-python = ">=3.11"
+license = "Apache-2.0"
+readme = "README.md"
+dependencies = ["numpy>=1.26", "pyyaml>=6"]
+
+[project.urls]
+Repository = "https://github.com/SamisLife/hove"
+
+[project.optional-dependencies]
+sim = ["mujoco>=3.3", "pillow", "matplotlib"]
+twin = ["cyberwave>=0.7.8"]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hove"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]

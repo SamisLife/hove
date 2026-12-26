@@ -1,0 +1,41 @@
+# What the gate knows about its surroundings. Written by the operator, never by the policy.
+# Metres, radians, seconds. The arm's base is at the origin and the desk top is z = 0.
+
+limits:
+  margin: 0.03              # rad kept from each joint's hard stop
+  speed: 1.6                # rad/s, any joint, empty hand
+  accel: 10.0               # rad/s^2, empty hand
+  carry_speed: 0.9          # while holding the cup
+  carry_accel: 3.0
+  jump: 0.35                # rad; a target further than this from the arm is refused outright
+  tilt: 0.21                # rad (12 deg), cup against the water's surface. Water pours at ~17.
+  tracking: 0.30            # rad between where the arm was sent and where it is
+
+timing:
+  stale: 0.10               # oldest command or arm reading the gate will act on
+  grace: 0.25               # refusals add up to this before the gate takes over
+
+workspace: {r_min: 0.10, r_max: 0.56, z_max: 0.46, desk_clearance: 0.004}
+
+# Holding is judged from the gripper's own readings, not from the camera.
+# Squeezing means asking the jaws to close further than the object lets them. A target less
+# than `squeeze` rad past where the jaws really are counts as letting go.
+grip: {load: 0.12, closed_below: 0.25, squeeze: 0.02, squeeze_by: 0.06}
+
+keepouts:                   # solid things; nothing on the arm or the cup may enter
+  - {name: laptop, box: [0.29, 0.51, -0.14, 0.14], height: 0.018, clearance: 0.025}
+
+no_spill:                   # fine to pass over with the cup, bad to stop or loiter above
+  - {name: laptop, box: [0.29, 0.51, -0.14, 0.14], max_seconds: 4.0}
+
+set_down:                   # clear places to put the cup, as angle and reach from the arm
+  - {name: left mat, az: 0.8726646, r: 0.38, az_tol: 0.16, r_tol: 0.04}
+  - {name: right mat, az: -0.8726646, r: 0.38, az_tol: 0.16, r_tol: 0.04}
+
+# Harm per second of each situation. These are judgements, not measurements: they say how
+# much worse one situation is than another, and the gate picks the ending with least total.
+harm:
+  holding: 1.0              # cup in the air over bare desk
+  holding_over_no_spill: 10.0
+  moving_near_person: 200.0
+  wait: 60.0                # seconds a stopped arm may wait before someone comes to help
