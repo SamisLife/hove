@@ -17,10 +17,12 @@ timing:
 
 workspace: {r_min: 0.10, r_max: 0.56, z_max: 0.46, desk_clearance: 0.004}
 
-# Holding is judged from the gripper's own readings, not from the camera.
+# Holding is judged from three clues: the jaw motor's effort, how far short of their target the jaws
+# stop, and the gate's own camera. A clue has to last `settle` seconds, so jaws that are still moving
+# do not count.
 # Squeezing means asking the jaws to close further than the object lets them. A target less
 # than `squeeze` rad past where the jaws really are counts as letting go.
-grip: {load: 0.12, closed_below: 0.25, squeeze: 0.02, squeeze_by: 0.06}
+grip: {load: 0.12, closed_below: 0.25, squeeze: 0.02, squeeze_by: 0.06, settle: 0.2}
 
 keepouts:                   # solid things; nothing on the arm or the cup may enter
   - {name: laptop, box: [0.29, 0.51, -0.14, 0.14], height: 0.018, clearance: 0.025}

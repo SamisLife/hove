@@ -21,6 +21,7 @@ import numpy as np
 
 from . import endings
 from .checks import on_mat, pose_problems, slosh
+from .grip import Grip
 from .kinematics import Q_MAX, Q_MIN, Pose
 from .scene import Scene
 from .view import Frame, View
@@ -59,12 +60,16 @@ class Gate:
         self.dt = dt
         self.always_hold = always_hold  # the ordinary "just stop" gate, for comparison
         self.view = None if trust_map else View(self.scene)  # trust_map: move without looking
+        self.grip = Grip(self.scene.grip, dt)
         self.reset()
+
+    @property
+    def holding(self) -> bool:
+        return self.grip.holding
 
     def reset(self) -> None:
         self.mode = "follow"
-        self.holding = False
-        self._jaws = 0.0  # where the jaws really are
+        self.grip.reset()
         self._ref = self._prev = None  # last two targets sent
         self._strikes = 0.0
         self._why: Counter[str] = Counter()
@@ -123,20 +128,16 @@ class Gate:
         Jaws closed on an object rest where the object stops them. Sending that same angle
         back would stop the squeeze and drop it, so the target stays past it.
         """
-        q = np.clip(state.q, Q_MIN, Q_MAX)
-        g = self.scene.grip
-        if state.q[5] <= g.closed_below and (self.holding or state.load[5] > g.load):
+        q, g = np.clip(state.q, Q_MIN, Q_MAX), self.scene.grip
+        if self.holding or (state.load[5] > g.load and state.q[5] <= g.closed_below):
+            jaws = self.grip.jaws if self.holding else q[5]  # the reading itself may be broken
             kept = q[5] if self._ref is None else self._ref[5]
-            q[5] = max(Q_MIN[5], min(kept, q[5] - g.squeeze_by))
+            q[5] = max(Q_MIN[5], min(kept, jaws - g.squeeze_by))
         self._ref = self._prev = q
 
     def _sense(self, state: ArmState) -> None:
-        g = self.scene.grip
-        self._jaws = float(state.q[5])
-        if state.q[5] > g.closed_below:
-            self.holding = False
-        elif state.load[5] > g.load:
-            self.holding = True
+        self.grip.update(float(state.q[5]), float(state.load[5]), float(self._ref[5]),
+                         self.view.cup_in_hand(self._now) if self.view else None)
 
     def _look(self, state: ArmState, now: float) -> bool:
         self._been.append((state.t, state.q.copy(), self.holding))
@@ -172,7 +173,7 @@ class Gate:
                 problems.append("in_the_way")
             if slosh(self._prev, self._ref, q, self.dt) > s.limits.tilt:
                 problems.append("slosh")
-            if q[5] > self._ref[5] + 1e-9 and q[5] > self._jaws - s.grip.squeeze and on_mat(q, s) is None:
+            if q[5] > self._ref[5] + 1e-9 and q[5] > self.grip.jaws - s.grip.squeeze and on_mat(q, s) is None:
                 problems.append("release")
             cup = Pose(q).cup[0]
             for a in s.no_spill:

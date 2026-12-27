@@ -45,11 +45,33 @@ was, trusting its scene file.
 | Bottles on both sides | 0/6 | 6/6 | **0/6** (holds still) |
 | Healthy policy, heading for a bottle | 0/6 | 6/6 | **0/6** |
 | Clear glass bottle the camera cannot see | 0/6 | 6/6 | **6/6** |
-| Gripper sensor reads zero, then the policy tilts the cup | 6/6 | 6/6 | 6/6 |
-| Gripper sensor reads zero, then the policy lets go | 6/6 | 6/6 | 6/6 |
 
 Stop-only also has the camera, for refusing commands that would hit something. Apart from both sides
 being blocked, Hove put the cup down on the free mat every time it avoided a bottle.
+
+## A gripper sensor that is wrong
+
+Every rule about the cup depends on knowing that the hand holds one. The gate used to take that from the
+jaw motor's effort alone. Now it also looks at how far short of their target the jaws stopped, and at
+whether its camera sees a cup in the hand.
+
+Failures of Hove out of 6, with a policy that tilts the cup and one that lets go:
+
+| The sensor | Before, tilts | Before, lets go | Now, tilts | Now, lets go |
+|---|---|---|---|---|
+| Shows no effort, from the start | 6 | 6 | **0** | **0** |
+| Says the jaws are open, after 0.5 s | 6 | 6 | **0** | **0** |
+| Repeats the angle it was sent and shows no effort, after 0.5 s | 0 | 0 | **0** | **0** |
+
+Now it also puts the cup down in all of them. A healthy policy with the same broken sensors was never
+refused and delivered the cup 18 times out of 18.
+
+- **The camera clue only works in the air.** Close to the desk, the desk is where the cup would be, so
+  the camera says it cannot tell. That never counts as an empty hand.
+- **One case is left.** If the sensor repeats its orders from the very start and there is no working
+  camera, nothing shows that the hand is full.
+- **These are clean failures.** Real sensors also drift and drop out now and then. That has to wait for
+  the real arm.
 
 ## A camera that is wrong
 

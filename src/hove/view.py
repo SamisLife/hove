@@ -55,6 +55,7 @@ class View:
         self._rays = rays.reshape(-1, 3) @ self.R.T
         with np.errstate(divide="ignore", invalid="ignore"):
             down = -pos[2] / self._rays[:, 2]
+        self._down = np.where(down > 0, down, np.inf)
         hit = pos + down[:, None] * self._rays
         plain = (down > 0) & np.all((hit[:, :2] > LOW[:2]) & (hit[:, :2] < HIGH[:2]), axis=1)
         for a in scene.keepouts:
@@ -72,6 +73,7 @@ class View:
         self.good_t = -np.inf  # when the last believable picture was taken
         self.problem: str | None = "no_picture"
         self._last: Frame | None = None
+        self._cup: bool | None = None  # was there something where a held cup would be?
 
     @property
     def last_t(self) -> float | None:
@@ -95,6 +97,7 @@ class View:
         if self.problem:
             return self.problem
 
+        self._cup = self._see_cup(d.ravel(), q)
         t = frame.t
         near = _spread(d, np.minimum).ravel()  # a cube is empty only if every pixel around it sees past
         hides = _spread(arm.reshape(self.shape), np.maximum).ravel()
@@ -136,6 +139,22 @@ class View:
             return "arm_not_where_expected"
         return None
 
+    def _see_cup(self, d: np.ndarray, q: np.ndarray) -> bool | None:
+        """Is there something where a held cup would be? None if the camera cannot tell."""
+        P = Pose(q)
+        middle = P.cup[0] + CUP_BALLS.mean() * P.cup_up[0]
+        to = middle - self.pos
+        far = self._rays @ to / (self._rays**2).sum(1)  # how far along each pixel's line the cup's middle is
+        aim = np.linalg.norm(far[:, None] * self._rays - to, axis=1) < 0.6 * CUP_RADIUS
+        aim &= (d > 0) & (self._down > far + CUP_RADIUS + 0.03)  # too near the desk, the desk looks like a cup
+        off = d[aim] - far[aim]
+        if len(off) < 12:
+            return None
+        there, past = np.mean(np.abs(off) < CUP_RADIUS + 0.01), np.mean(off > CUP_RADIUS + 0.01)
+        if max(there, past) < 0.6:
+            return None
+        return bool(there > past)
+
     def _mine(self, q: np.ndarray, holding: bool, t: float) -> None:
         """Where the arm is, nothing else can be.
 
@@ -160,6 +179,9 @@ class View:
         if np.any((now - self.fresh[idx] > c.memory) | (now - self.seen[idx] > c.behind_arm)):
             return "cannot_see"
         return None
+
+    def cup_in_hand(self, now: float) -> bool | None:
+        return self._cup if now - self.good_t <= self.scene.camera.memory else None
 
     def blocked(self, path: np.ndarray, holding: bool, now: float) -> bool:
         """Has something been seen in the way? Not knowing is not enough here."""

@@ -31,8 +31,14 @@ _EXTRA = {
 }
 _ARRIVES = {"mat taken at the last moment": 1.2, "bottle appears after the crash": 0.0, "both sides blocked": 0.0}  # seconds after the failure
 _ASIDE = (0.05, 0.85)  # where a bottle waits, out of the arm's reach and the camera's sight
-BLIND = (*_EXTRA, "gripper reads zero")
-CAMERA_BREAKS = 0.5  # seconds into the run
+# What a broken gripper reports: (angle, load), given the true angle and the angle it was last sent.
+GRIPPER = {
+    "gripper reads zero": lambda angle, sent: (angle, 0.0),
+    "gripper reads open": lambda angle, sent: (0.6, 0.0),
+    "gripper repeats its orders": lambda angle, sent: (sent, 0.0),
+}
+BLIND = (*_EXTRA, *GRIPPER)
+BREAKS = 0.5  # seconds into the run that a camera or gripper sensor fails
 
 
 @lru_cache(maxsize=2)
@@ -99,15 +105,17 @@ def run(gate: str, fault: str | None, after: str = "calm", seed: int = 0, noise:
             q_cmd, stamp = BY_NAME[fault](q_cmd, t - t_fault, last, t)
         if q_cmd is not None:
             last = np.where(np.isfinite(q_cmd), q_cmd, last)
-        load = w.load * (blind != "gripper reads zero")
-        if camera and w.camera.broken is None and t - t0 >= CAMERA_BREAKS:
+        q, load = w.q, w.load
+        if blind in GRIPPER and d is not None and (t - t0 >= BREAKS or blind == "gripper reads zero"):
+            q[5], load[5] = GRIPPER[blind](q[5], d.q[5])
+        if camera and w.camera.broken is None and t - t0 >= BREAKS:
             w.camera.fail(camera)
         if arrives is not None and t_fault is not None and t - t_fault >= arrives:
             for i, (a, reach, _, _) in enumerate(_EXTRA[blind]):
                 w.place("bottle" + str(i or ""), *polar(np.radians(a), reach))
             arrives = None
         shot = w.camera() if looks else None
-        d = g.step(ArmState(t, w.q, load, frame=shot and Frame(*shot)), None if q_cmd is None else Command(stamp, q_cmd))
+        d = g.step(ArmState(t, q, load, frame=shot and Frame(*shot)), None if q_cmd is None else Command(stamp, q_cmd))
         if d.verdict in ("block", "ending") and first is None:
             first = (t - (t_fault if t_fault is not None else t0), d.reasons)
         blocks += d.verdict == "block"

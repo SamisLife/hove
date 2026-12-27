@@ -5,7 +5,7 @@ import json
 import os
 from multiprocessing import Pool
 
-from bench.episode import BLIND
+from bench.episode import BLIND, GRIPPER
 from bench.run import OUT, _go
 from sim.camera import BROKEN
 
@@ -13,8 +13,8 @@ GATES = ("stop only", "hove, no camera", "hove")
 CRASH, HEALTHY = "crashed policy", None
 APPEARS = "bottle appears after the crash"
 # (what is wrong with the desk or the gripper, what the policy does, what is wrong with the camera)
-DESK = [(b, CRASH, None) for b in BLIND if b != "gripper reads zero"] + [("bottle in the way", HEALTHY, None)]
-GRIP = [("gripper reads zero", f, None) for f in ("tilt creep", "let go", CRASH)]
+DESK = [(b, CRASH, None) for b in BLIND if b not in GRIPPER] + [("bottle in the way", HEALTHY, None)]
+GRIP = [(b, f, None) for b in GRIPPER for f in ("tilt creep", "let go", CRASH, HEALTHY)]
 CAMERA = [(b, f, c) for c in BROKEN for b, f in ((None, CRASH), (APPEARS, CRASH), (None, HEALTHY))]
 
 

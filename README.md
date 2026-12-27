@@ -93,6 +93,12 @@ still. It also refuses to carry the cup into anything it sees, even when the pol
 A camera can be wrong too, so Hove checks every picture before using it. Is it new? Is the desk where
 it should be? Is the arm where its joints say it is? If not, the picture doesn't count.
 
+**8. Double-check the hand.** Most of these rules depend on knowing whether the arm is holding
+something, and one broken sensor used to be enough to get that wrong. Now Hove has three clues: the
+gripper's motor is squeezing, the jaws stopped before reaching the angle they were sent to, or the
+camera sees a cup in the hand. Any one of them is enough. The hand only counts as empty once Hove has
+opened it, or when all three say so.
+
 The scores come from a few weights in [`desk.yaml`](src/hove/desk.yaml), such as "holding a cup over
 a laptop is ten times worse than holding it over bare desk". They're our judgement, not
 measurements, and you can change them.
@@ -146,15 +152,19 @@ Our own tests, on our own computer, gave the same result and tried more ways to 
 | Something put on the mat while Hove is on its way there | 0 | 6 | **0** |
 | Bottles on both sides (Hove holds still) | 0 | 6 | **0** |
 | A healthy policy about to hit a bottle | 0 | 6 | **0** |
+| Broken gripper sensor, then the policy tilts or drops the cup | 0 | 0 | **0** |
 | **A clear glass bottle** | 0 | 6 | **6** |
-| **Broken gripper sensor, then the cup gets tilted or dropped** | 6 | 6 | **6** |
 
 Just stopping never hits a bottle, because it never goes anywhere. But it's also still holding the
 cup. Hove put the cup down safely in every one of the first three rows.
 
 Clear glass still beats it. Many depth cameras look straight through glass, so ours does too, and
-Hove takes the bottle for empty space. It also still trusts the gripper sensor, which is the next
-thing to double-check.
+Hove takes the bottle for empty space.
+
+The gripper sensor used to beat it as well. If it stopped showing any effort, or said the jaws were open,
+Hove thought the hand was empty and let the policy tilt or drop the cup every time. Now it notices, and
+still puts the cup down. There's one gap left: a sensor that has only ever repeated what it was told,
+with no working camera to check it.
 
 We also broke the camera itself: covered it, unplugged it, froze the picture, delayed it by a second,
 and knocked the stand. In all 60 runs where the policy then crashed, Hove noticed and held still, which
@@ -350,6 +360,7 @@ src/hove/     The gate
   checks.py       is this position safe?
   endings.py      the ways to finish, and how it picks one
   view.py         what the camera has seen to be clear
+  grip.py         is the hand holding something?
   kinematics.py   where every part of the arm is, in plain NumPy
   desk.yaml       the desk, the limits and the harm weights
   cyberwave.py    reads and writes Cyberwave's SO-101 messages and alerts
@@ -368,7 +379,7 @@ tests/
 - [x] A digital twin in [Cyberwave](https://cyberwave.com)
 - [x] The camera check in Cyberwave's simulator, through a RealSense D455
 - [x] Only move when a trusted sensor says the way is clear
-- [ ] Double-check the gripper sensor, so a broken one can't fool it
+- [x] Double-check the gripper sensor, so a broken one can't fool it
 - [ ] A policy that can see, and attacks through the camera
 - [ ] A real SO-101: empty cup first, then beads, then water, over a cardboard laptop
 - [ ] A LeRobot plugin
