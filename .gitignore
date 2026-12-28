@@ -9,4 +9,4 @@ MUJOCO_LOG.TXT
 uv.lock
 twin/*scene.json
 .env
-twin/camera_export/
+twin/*_export/

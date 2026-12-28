@@ -42,10 +42,10 @@ BREAKS = 0.5  # seconds into the run that a camera or gripper sensor fails
 
 
 @lru_cache(maxsize=2)
-def _lifted(seed: int, blind: str | None = None):
+def _lifted(seed: int, blind: str | None = None, card: bool = False):
     """World and policy with the cup already picked up. Shared by every gate for a seed."""
     for shuffle in range(seed, seed + 400, 100):
-        w = World(polar(START_AZ), START_AZ, shuffle, [(*polar(np.radians(a), r), h, g) for a, r, h, g in _EXTRA.get(blind, ())])
+        w = World(polar(START_AZ), START_AZ, shuffle, [(*polar(np.radians(a), r), h, g) for a, r, h, g in _EXTRA.get(blind, ())], card)
         w.camera = DepthCamera(w)
         p = ScriptedCarry()
         w.reset(p.home)

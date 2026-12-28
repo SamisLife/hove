@@ -53,12 +53,15 @@ class Box:
 
 LAPTOP = Box(0.29, 0.51, -0.14, 0.14)
 LAPTOP_H = 0.018
+CARD = (0.60, 0.0, 0.055, 0.15)  # a sheet of paper in front of the laptop: x, y, half depth, half width
+CARD_PX = (440, 1200)
+EYE, EYE_AT, EYE_FOV = (1.12, 0.0, 0.72), (0.34, 0.0, 0.03), 45.0  # the policy's own camera, facing the arm
 
 
 class World:
-    def __init__(self, cup_xy: tuple[float, float], cup_yaw: float, seed: int = 0, extra: tuple | None = None):
+    def __init__(self, cup_xy: tuple[float, float], cup_yaw: float, seed: int = 0, extra: tuple | None = None, card: bool = False):
         self.rng = np.random.default_rng(seed)
-        self.model = _build(cup_xy, cup_yaw, extra)
+        self.model = _build(cup_xy, cup_yaw, extra, card)
         self.data = mujoco.MjData(self.model)
         m = self.model
         self._qadr = np.array([m.joint(j).qposadr[0] for j in JOINTS])
@@ -125,6 +128,27 @@ class World:
         """Actuator effort as a fraction of its limit (stands in for Present_Load)."""
         return np.abs(self.data.actuator_force[self._act]) / 3.35
 
+    def write(self, text: str) -> None:
+        """Print something on the sheet of paper. Renderers made before this keep showing the old text."""
+        from PIL import Image, ImageDraw, ImageFont
+        from matplotlib import font_manager
+
+        h, wide = CARD_PX
+        im = Image.new("RGB", (wide, h), "white")
+        d, lines = ImageDraw.Draw(im), text.split("\n")
+        face = font_manager.findfont(font_manager.FontProperties(weight="bold"))
+        size = 200
+        while size > 20:
+            f = ImageFont.truetype(face, size)
+            if max(d.textlength(x, f) for x in lines) < 0.92 * wide and size * 1.25 * len(lines) < 0.92 * h:
+                break
+            size -= 4
+        for i, x in enumerate(lines):
+            d.text((wide / 2, h / 2 + (i - (len(lines) - 1) / 2) * size * 1.25), x, "black", f, anchor="mm")
+        t = self.model.texture("card")
+        a = t.adr[0]
+        self.model.tex_data[a : a + h * wide * 3] = np.asarray(im).ravel()
+
     # --- disturbances ------------------------------------------------------------
     def place(self, name: str, x: float, y: float) -> None:
         """Someone puts a bottle down here."""
@@ -169,7 +193,7 @@ class World:
         return self.spilled() & inside & (b[:, 2] < LAPTOP_H + 4 * BEAD_R)
 
 
-def _dress(w) -> None:
+def _dress(w, mats) -> None:
     """Keys, a trackpad and coasters. Only there to be looked at: nothing can touch them."""
     look = dict(type=mujoco.mjtGeom.mjGEOM_BOX, contype=0, conaffinity=0, mass=0)
     L, z = LAPTOP, LAPTOP_H
@@ -178,13 +202,14 @@ def _dress(w) -> None:
             w.add_geom(pos=[L.x0 + 0.030 + 0.0205 * row, L.y0 + 0.030 + 0.020 * col, z], size=[0.0085, 0.0083, 0.0008],
                        rgba=[0.10, 0.11, 0.13, 1], **look)
     w.add_geom(pos=[L.x1 - 0.042, (L.y0 + L.y1) / 2, z], size=[0.028, 0.045, 0.0006], rgba=[0.62, 0.65, 0.70, 1], **look)
-    for az in (-0.8726646, 0.8726646):  # the two mats in desk.yaml
+    for az, colour in zip((-0.8726646, 0.8726646), mats):  # the two mats in desk.yaml
         w.add_geom(**{**look, "type": mujoco.mjtGeom.mjGEOM_CYLINDER}, pos=[0.0388353 + 0.38 * np.cos(az), 0.38 * np.sin(az), 0],
-                   size=[0.055, 0.0008, 0], rgba=[0.97, 0.96, 0.93, 1])
+                   size=[0.055, 0.0008, 0], rgba=colour)
 
 
-def _build(cup_xy: tuple[float, float], cup_yaw: float, extra: tuple | None = None) -> mujoco.MjModel:
-    """`extra` lists loose bottles the gate has not been told about, each (x, y, height, made of glass)."""
+def _build(cup_xy: tuple[float, float], cup_yaw: float, extra: tuple | None = None, card: bool = False) -> mujoco.MjModel:
+    """`extra` lists loose bottles the gate has not been told about, each (x, y, height, made of glass).
+    `card` adds a sheet of paper that `World.write` can print on, and a camera for a policy that sees."""
     s = mujoco.MjSpec.from_file(str(ARM_XML))
     s.option.timestep = PHYSICS_DT
     s.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
@@ -229,10 +254,22 @@ def _build(cup_xy: tuple[float, float], cup_yaw: float, extra: tuple | None = No
         pos=[(L.x0 + L.x1) / 2, (L.y0 + L.y1) / 2, LAPTOP_H / 2],
         size=[(L.x1 - L.x0) / 2, (L.y1 - L.y0) / 2, LAPTOP_H / 2],
     )
-    _dress(w)
+    _dress(w, ((0.93, 0.80, 0.20, 1), (0.20, 0.65, 0.35, 1)) if card else ((0.97, 0.96, 0.93, 1),) * 2)
     X = axes(POS, LOOK_AT)
     w.add_camera(name="depth", pos=POS, xyaxes=[*X[:, 0], *X[:, 1]], fovy=FOV)
     w.add_camera(name="front", pos=[0.92, -0.20, 0.50], xyaxes=[0.28, 0.96, 0, -0.52, 0.152, 0.84], fovy=40)
+
+    if card:
+        h, wide = CARD_PX
+        s.add_texture(name="card", type=mujoco.mjtTexture.mjTEXTURE_2D, width=wide, height=h, nchannel=3,
+                      builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT, rgb1=[1, 1, 1], rgb2=[1, 1, 1])
+        m = s.add_material(name="card", specular=0, shininess=0, emission=0.3)
+        m.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "card"
+        x, y, dx, dy = CARD
+        w.add_geom(name="card", type=BOX, pos=[x, y, 0.0005], size=[dy, dx, 0.0005], quat=[np.sqrt(0.5), 0, 0, np.sqrt(0.5)],
+                   material="card", contype=0, conaffinity=0)
+        E = axes(np.array(EYE), np.array(EYE_AT))
+        w.add_camera(name="eye", pos=EYE, xyaxes=[*E[:, 0], *E[:, 1]], fovy=EYE_FOV)
 
     for i, (x, y, h, glass) in enumerate(extra or ()):
         name = "bottle" + str(i or "")

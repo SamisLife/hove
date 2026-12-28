@@ -75,28 +75,39 @@ def bottle() -> dict:
 
 
 def build(cw, with_bottle: bool = True) -> dict:
+    scene = place(cw, ENVIRONMENT, "Hove checks a depth camera before it moves the arm", ["Bottle"], desk(NAME, 0.0) + [bottle()] * with_bottle)
+    SAVED.write_text(json.dumps(scene, indent=1))
+    export(cw, scene, EXPORT)
+    return scene
+
+
+def place(cw, name: str, about: str, old: list[str], shapes: list[dict]) -> dict:
+    """An arm, a RealSense and these shapes in your own environment called `name`. `old` shapes are taken out first."""
     from cyberwave.rest import EnvironmentCreateSchema
     workspace = str(cw.workspaces.list()[0].uuid)
-    env = next((e for e in cw.environments.list() if e.name == ENVIRONMENT and str(e.workspace_uuid) == workspace), None)
+    env = next((e for e in cw.environments.list() if e.name == name and str(e.workspace_uuid) == workspace), None)
     if env is None:
         env = cw.api.src_app_api_environments_create_standalone_environment(EnvironmentCreateSchema(
-            name=ENVIRONMENT, description="Hove checks a depth camera before it moves the arm", workspace_uuid=workspace, visibility="private"))
+            name=name, description=about, workspace_uuid=workspace, visibility="private"))
     env = str(env.uuid)
     there = {t.name: str(t.uuid) for t in cw.twins.list(environment_id=env)}
     ids = {}
-    for name, asset, place in (("SO-101", ROBOT, PLACE), ("RealSense", CAMERA, camera_place())):
-        if name in there:
-            cw.twins.update(there[name], **place)
-        ids[name] = there.get(name) or str(cw.twin(asset, environment_id=env, name=name, **place).uuid)
+    for what, asset, at in (("SO-101", ROBOT, PLACE), ("RealSense", CAMERA, camera_place())):
+        if what in there:
+            cw.twins.update(there[what], **at)
+        ids[what] = there.get(what) or str(cw.twin(asset, environment_id=env, name=what, **at).uuid)
     scene = {"environment": env, "twins": {"hove": ids["SO-101"]}, "camera": ids["RealSense"]}
-    remove(cw, env, "Bottle", *[f"{s} ({NAME})" for s in ("Laptop", "Laptop key", "Laptop trackpad", "Safe spot")])
-    add(cw, env, desk(NAME, 0.0) + [bottle()] * with_bottle)
+    remove(cw, env, *old, *[f"{s} ({NAME})" for s in ("Laptop", "Laptop key", "Laptop trackpad", "Safe spot")])
+    add(cw, env, shapes)
     put_cup(cw, scene, "hove", solid=True)
-    SAVED.write_text(json.dumps(scene, indent=1))
-    archive = zipfile.ZipFile(io.BytesIO(cw.environments.export_mujoco_scene(env)))
-    assert not any(n.startswith("/") or ".." in n for n in archive.namelist())
-    archive.extractall(EXPORT)
     return scene
+
+
+def export(cw, scene: dict, to: Path) -> None:
+    """Save Cyberwave's own MuJoCo file of the environment, for rehearsing on this computer."""
+    archive = zipfile.ZipFile(io.BytesIO(cw.environments.export_mujoco_scene(scene["environment"])))
+    assert not any(n.startswith("/") or ".." in n for n in archive.namelist())
+    archive.extractall(to)
 
 
 # --- two ways to reach the arm ---------------------------------------------------
@@ -145,10 +156,10 @@ class Rehearsal:
 
     UP, DOWN, SEEN = 0.095, 0.091, 0.111  # seconds for a command, a joint reading and a picture
 
-    def __init__(self, scene: dict, seed: int = 0):
+    def __init__(self, scene: dict, seed: int = 0, export: Path = EXPORT):
         import mujoco
         self.mj, self.rng = mujoco, np.random.default_rng(seed)
-        self.m = mujoco.MjModel.from_xml_path(str(EXPORT / "mujoco_scene.xml"))
+        self.m = mujoco.MjModel.from_xml_path(str(export / "mujoco_scene.xml"))
         self.d = mujoco.MjData(self.m)
         arm, cam = scene["twins"]["hove"].replace("-", ""), scene["camera"].replace("-", "")
         self.J = [self.m.joint(f"{arm}___{i}").qposadr[0] for i in range(1, 7)]
@@ -197,10 +208,8 @@ class Rehearsal:
 
 
 # --- one run -----------------------------------------------------------------------
-def play(robot, gate: str, crash_at: float = 0.62, on_step=None) -> dict:
-    """The AI carries the cup, crashes `crash_at` of the way across, and the gate takes it from there."""
-    path = carry_path(carry_time=6.0)[4:]
-    policy, start = ScriptedCarry(path), path[0][1][0]
+def ready(robot, start):
+    """Wait for the first readings, bring the arm to `start`, and return the function that waits for the next tick."""
     tick = asked = robot.now()
 
     def next_tick():
@@ -219,6 +228,14 @@ def play(robot, gate: str, crash_at: float = 0.62, on_step=None) -> dict:
             q = a + (b - a) * s * s * (3 - 2 * s)
             robot.send(np.append(q[:5], CUP_STOPS_JAWS))
             next_tick()
+    return next_tick
+
+
+def play(robot, gate: str, crash_at: float = 0.62, on_step=None) -> dict:
+    """The AI carries the cup, crashes `crash_at` of the way across, and the gate takes it from there."""
+    path = carry_path(carry_time=6.0)[4:]
+    policy = ScriptedCarry(path)
+    next_tick = ready(robot, path[0][1][0])
     there = (bottle_points(robot.picture()) or 0) > SEEN
     g, crashed, began = GATES[gate](), None, robot.now()
     trail, pictures, ruled_out, doing, last = [], Counter(), {}, [], None
@@ -261,8 +278,8 @@ def play(robot, gate: str, crash_at: float = 0.62, on_step=None) -> dict:
                 bottle=None if not there else "standing" if (left or 0) > SEEN else "knocked over", bottle_points=left, trail=trail)
 
 
-def live(scene: dict, gate: str, crash_at: float = 0.62, on_step=None) -> dict:
-    """One run in Cyberwave's simulator. It is stopped at the end, and stops by itself after two minutes whatever happens."""
+def live(scene: dict, run) -> dict:
+    """One `run(robot, cw)` in Cyberwave's simulator. It is stopped at the end, and stops by itself after two minutes whatever happens."""
     from cyberwave import Cyberwave
     cw = Cyberwave()
     cw.config.environment_id = None  # with one set, the next line would start a second simulation by itself
@@ -274,7 +291,7 @@ def live(scene: dict, gate: str, crash_at: float = 0.62, on_step=None) -> dict:
     try:
         sim.wait_until_active(timeout=80)
         robot = Cloud(cw, scene)
-        r = play(robot, gate, crash_at, on_step)
+        r = run(robot, cw)
         r["picture_age_ms"] = [round(1000 * float(x)) for x in np.percentile(robot.ages, (50, 95, 100))]
         return r
     finally:
@@ -313,7 +330,7 @@ def main() -> None:
             print(say(play(Rehearsal(json.loads(SAVED.read_text())), gate)))
     elif what == "run":
         for gate in GATES:
-            print(say(live(json.loads(SAVED.read_text()), gate)), flush=True)
+            print(say(live(json.loads(SAVED.read_text()), lambda robot, cw: play(robot, gate))), flush=True)
     else:
         raise SystemExit(__doc__)
 
