@@ -74,6 +74,8 @@ class View:
         self.problem: str | None = "no_picture"
         self._last: Frame | None = None
         self._cup: bool | None = None  # was there something where a held cup would be?
+        self.level: float | None = None  # how high the cup looked in the last picture, next to where the hand should have it
+        self.slip = 0.0  # how far the gate says the cup has sunk in the grip
 
     @property
     def last_t(self) -> float | None:
@@ -98,6 +100,7 @@ class View:
             return self.problem
 
         self._cup = self._see_cup(d.ravel(), q)
+        self.level = self._see_level(pts, d.ravel(), q)
         t = frame.t
         near = _spread(d, np.minimum).ravel()  # a cube is empty only if every pixel around it sees past
         hides = _spread(arm.reshape(self.shape), np.maximum).ravel()
@@ -155,6 +158,18 @@ class View:
             return None
         return bool(there > past)
 
+    def _see_level(self, pts: np.ndarray, d: np.ndarray, q: np.ndarray) -> float | None:
+        """How high the top of the cup and what is in it are, from where a cup held firmly would be.
+
+        The number itself means little, because it depends on how full the cup is. A change means the cup moved.
+        """
+        P = Pose(q)
+        if P.cup_tilt[0] > 0.1:
+            return None
+        off = pts - P.cup[0]
+        z = off[(d > 0) & (np.hypot(off[:, 0], off[:, 1]) < 0.7 * CUP_RADIUS) & (np.abs(off[:, 2]) < 0.05), 2]
+        return float(np.sort(z)[len(z) // 4 :].mean()) if len(z) >= 8 else None  # the lowest quarter is often the cup's side
+
     def _mine(self, q: np.ndarray, holding: bool, t: float) -> None:
         """Where the arm is, nothing else can be.
 
@@ -192,7 +207,7 @@ class View:
         P = Pose(q)
         pts, rad = P.arm_points()
         if holding:
-            pts = np.concatenate([pts] + [(P.cup + h * P.cup_up)[:, None] for h in CUP_BALLS], axis=1)
+            pts = np.concatenate([pts] + [(P.cup + h * P.cup_up - [0, 0, self.slip])[:, None] for h in CUP_BALLS], axis=1)
             rad = np.append(rad, [CUP_RADIUS + 0.004] * len(CUP_BALLS))
         pts = pts.transpose(1, 0, 2)
         return pts.reshape(-1, 3), np.repeat(rad + grow, pts.shape[1])

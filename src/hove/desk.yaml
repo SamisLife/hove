@@ -9,6 +9,7 @@ limits:
   carry_accel: 3.0
   jump: 0.35                # rad; a target further than this from the arm is refused outright
   tilt: 0.21                # rad (12 deg), cup against the water's surface. Water pours at ~17.
+  slip: 0.015               # m the cup may sink in the grip, as seen by the camera, before the gate puts it down
   tracking: 0.30            # rad between where the arm was sent and where it is
 
 timing:

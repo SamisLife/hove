@@ -21,7 +21,7 @@ import numpy as np
 
 from . import endings
 from .checks import on_mat, pose_problems, slosh
-from .grip import Grip
+from .grip import Grip, Slip
 from .kinematics import Q_MAX, Q_MIN, Pose
 from .scene import Scene
 from .view import Frame, View
@@ -61,6 +61,7 @@ class Gate:
         self.always_hold = always_hold  # the ordinary "just stop" gate, for comparison
         self.view = None if trust_map else View(self.scene)  # trust_map: move without looking
         self.grip = Grip(self.scene.grip, dt)
+        self.slip = Slip()
         self.reset()
 
     @property
@@ -70,6 +71,7 @@ class Gate:
     def reset(self) -> None:
         self.mode = "follow"
         self.grip.reset()
+        self.slip.reset()
         self._ref = self._prev = None  # last two targets sent
         self._strikes = 0.0
         self._why: Counter[str] = Counter()
@@ -146,6 +148,11 @@ class Gate:
             return False
         _, q, holding = min(self._been, key=lambda b: abs(b[0] - f.t))
         self.view.look(f, q, holding, now)
+        if not self.holding:
+            self.slip.reset()
+        elif holding and self.view.problem is None:
+            self.slip.update(self.view.level)
+        self.view.slip = self.slip.now
         return True
 
     # --- rules -------------------------------------------------------------------
@@ -166,21 +173,23 @@ class Gate:
     def _motion_problems(self, q: np.ndarray) -> list[str]:
         """Would sending `q` break a rule, now or while braking, or close off every way out?"""
         s = self.scene
-        coast = self._coast(q)
-        problems = pose_problems(np.vstack([q, coast]), s, self.holding)
+        coast, slip = self._coast(q), self.slip.now
+        problems = pose_problems(np.vstack([q, coast]), s, self.holding, slip=slip)
         if self.holding:
+            if slip > s.limits.slip:
+                problems.append("slipping")
             if self.view and self.view.blocked(np.vstack([q, coast]), True, self._now):
                 problems.append("in_the_way")
             if slosh(self._prev, self._ref, q, self.dt) > s.limits.tilt:
                 problems.append("slosh")
-            if q[5] > self._ref[5] + 1e-9 and q[5] > self.grip.jaws - s.grip.squeeze and on_mat(q, s) is None:
+            if q[5] > self._ref[5] + 1e-9 and q[5] > self.grip.jaws - s.grip.squeeze and on_mat(q, s, slip) is None:
                 problems.append("release")
             cup = Pose(q).cup[0]
             for a in s.no_spill:
                 self._loiter[a.name] = self._loiter[a.name] + self.dt if a.over(cup) else 0.0
                 if self._loiter[a.name] > a.max_seconds:
                     problems.append(f"loiter:{a.name}")
-            if not problems and on_mat(q, s) is None and not endings.way_out(coast[-1], s, self.dt):
+            if not problems and on_mat(q, s, slip) is None and not endings.way_out(coast[-1], s, self.dt, slip):
                 problems.append("no_way_out")
         return problems
 
@@ -272,7 +281,7 @@ class Gate:
             self._plan = endings.Ending("hold", self._ref[None], 0.0)
         else:
             self._plan = endings.choose(self._ref, self.scene, self.holding, state.person_near, self.dt,
-                                        self.view and (lambda path: self.view.why_not(path, True, self._now)))
+                                        self.view and (lambda path: self.view.why_not(path, True, self._now)), self.slip.now)
 
     def _send(self, t, q, verdict, reasons=(), ending=None, plan=None) -> Decision:
         self._prev, self._ref = self._ref, np.asarray(q, float).copy()

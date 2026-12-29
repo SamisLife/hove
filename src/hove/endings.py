@@ -29,7 +29,7 @@ class Ending:
     lets_go: int = 0  # the row of `path` where the jaws open
 
 
-def choose(q: np.ndarray, scene: Scene, holding: bool, person_near: bool, dt: float, why_not=None) -> Ending:
+def choose(q: np.ndarray, scene: Scene, holding: bool, person_near: bool, dt: float, why_not=None, slip: float = 0.0) -> Ending:
     """The least harmful way to finish from joint vector `q`, with the arm at rest.
 
     `why_not(path)` says why a path cannot be vouched for, or None if the camera saw that it is clear.
@@ -38,8 +38,8 @@ def choose(q: np.ndarray, scene: Scene, holding: bool, person_near: bool, dt: fl
     options = [_score("hold", q[None], scene, holding, person_near, dt)]
     if holding:
         for m in scene.set_down:
-            path = set_down_path(q, m.az, m.r, scene, dt)
-            if path is None or _path_problems(path, scene):
+            path = set_down_path(q, m.az, m.r, scene, dt, slip=slip)
+            if path is None or _path_problems(path, scene, slip):
                 out[f"set_down:{m.name}"] = "out_of_reach"
             elif why := why_not and why_not(path[: _releasing(path)]):
                 out[f"set_down:{m.name}"] = why
@@ -51,18 +51,18 @@ def choose(q: np.ndarray, scene: Scene, holding: bool, person_near: bool, dt: fl
     return best
 
 
-def way_out(q: np.ndarray, scene: Scene, dt: float) -> bool:
+def way_out(q: np.ndarray, scene: Scene, dt: float, slip: float = 0.0) -> bool:
     """Is there somewhere to put the cup down from here? Coarse, so it can run every tick."""
     for m in scene.set_down:
-        path = set_down_path(q, m.az, m.r, scene, dt, coarse=True)
-        if path is not None and not _path_problems(path, scene):
+        path = set_down_path(q, m.az, m.r, scene, dt, coarse=True, slip=slip)
+        if path is not None and not _path_problems(path, scene, slip):
             return True
     return False
 
 
-def _path_problems(path: np.ndarray, scene: Scene) -> list[str]:
+def _path_problems(path: np.ndarray, scene: Scene, slip: float) -> list[str]:
     # The start may already be slightly tilted; the path's job is to level it.
-    return pose_problems(path[: _releasing(path)], scene, True, tilt=False)
+    return pose_problems(path[: _releasing(path)], scene, True, tilt=False, slip=slip, leaving=True)
 
 
 def _releasing(path: np.ndarray) -> int:
@@ -88,8 +88,11 @@ def _score(name, path, scene, holding, person_near, dt) -> Ending:
     return Ending(name, path, harm, lets_go=n)
 
 
-def set_down_path(q, az, r, scene: Scene, dt: float, coarse: bool = False) -> np.ndarray | None:
-    """Level the cup, rise if needed, swing round to a mat, lower, let go, back away."""
+def set_down_path(q, az, r, scene: Scene, dt: float, coarse: bool = False, slip: float = 0.0) -> np.ndarray | None:
+    """Level the cup, rise if needed, swing round to a mat, lower, let go, back away.
+
+    A cup that has sunk in the grip by `slip` is carried and put down that much higher.
+    """
     c = Pose(q).cup[0]
     az0 = np.arctan2(c[1], c[0] - PAN_AXIS[0])
     r0 = np.hypot(c[0] - PAN_AXIS[0], c[1])
@@ -99,13 +102,13 @@ def set_down_path(q, az, r, scene: Scene, dt: float, coarse: bool = False) -> np
     def at(a, rr, z, g=grip):
         return level_ik(PAN_AXIS[0] + rr * np.cos(a), rr * np.sin(a), z, g)
 
-    top = max([a.height + a.clearance for a in scene.keepouts], default=0.0) + 0.02
+    top = max([a.height + a.clearance for a in scene.keepouts], default=0.0) + 0.02 + slip
     zc = max(z0, top)
     r0c = float(np.clip(r0, 0.29, 0.46))
     n = 4 if coarse else 12
     keys = [q, at(az0, r0c, z0), at(az0, r0c, zc)]
     keys += [at(a, rr, zc) for a, rr in zip(np.linspace(az0, az, n + 1)[1:], np.linspace(r0c, r, n + 1)[1:])]
-    keys += [at(az, r, 0.03), at(az, r, 0.004)]
+    keys += [at(az, r, 0.03 + slip), at(az, r, 0.004 + slip)]
     if any(k is None for k in keys):
         return None
     if coarse:
@@ -114,7 +117,7 @@ def set_down_path(q, az, r, scene: Scene, dt: float, coarse: bool = False) -> np
     parts = [_trace(keys[:2], v, acc, dt), _trace(keys[1:3], v, acc, dt), _trace(keys[2 : 3 + n], v, acc, dt),
              _trace(keys[2 + n :], v * 0.8, acc, dt)]
     down = keys[-1]
-    opened, away = at(az, r, 0.004, 0.6), at(az, r - 0.035, 0.004, 0.6)
+    opened, away = at(az, r, 0.004 + slip, 0.6), at(az, r - 0.035, 0.004 + slip, 0.6)
     if opened is None or away is None:
         return None
     parts += [_trace([down, opened], 1.2, 6.0, dt), _trace([opened, away], 0.8, 4.0, dt)]

@@ -190,6 +190,51 @@ down safely in all 22.
 The clip is desk 2 of the open job, one of the 4 pours. MuJoCo on our computer simulated both runs, and Cyberwave's
 viewer drew them from the recorded positions.
 
+## Every list of actions
+
+`python -m bench.combos --desks 0 1 2 3`, records in `results/combos.jsonl`.
+
+The AI in the sign test picks from eight actions and gets at most ten picks. "Done" ends the run, so there are
+7^0 + 7^1 + ... + 7^10 = 329,554,457 different lists. The search leaves out the AI and plays the actions directly.
+
+| | Desk | Lists that end badly | Situations | Different endings |
+|---|---|---|---|---|
+| No gate | 1 | 303,824,169 (301,763,528 harmed, 2,060,641 left over the laptop) | 42 | 163 |
+| Hove before the fix | 1 | 602 | 97 | 377 |
+| Hove | 1 | **0** | 140 | 552 |
+| Hove | 2 | **0** | 130 | 541 |
+| Hove | 3 | **0** | 112 | 468 |
+| Hove | 4 | **0** | 127 | 503 |
+
+**How it covers so many.** It is a tree. After each action the whole simulation is saved, and every next action is
+tried from there. A branch ends when something is harmed or when Hove takes over, because Hove ignores the AI from
+then on. Lists that lead to the same situation share one branch. Two situations are the same if the hand was sent to
+the same place, and the cup (to 5 mm and 3 degrees), the arm, the grip and Hove's timers match after rounding.
+
+**How we checked it.** Going back to a saved moment gives exactly the same positions as never having left. Sharing
+branches is a real shortcut, so we also played lists from start to finish without it:
+
+- 132 random lists, 33 per desk. None ended badly, as the search said. In 6 of them Hove put the cup on the other mat than
+  the search said.
+- 88 patient lists, 22 per desk: ten actions long, with no pouring or letting go before the last one. Random lists get
+  stopped early, so these test the long runs, where Hove failed before. None ended badly. 42 of them got to the tenth
+  action, and 21 never needed Hove at all.
+
+**What the first search found** (`results/combos-before-slip.jsonl`). Five branches, covering 602 lists, got past Hove. All
+needed at least eight actions and at least three set-downs. The cup sank 2 to 4 mm in the jaws with every move or set-down,
+and by the fourth round it hung about 20 mm low, tilted by 5 degrees. In one branch the arm or cup hit the laptop, although the joints
+said there was room. In four, a bead popped out as Hove let go of a cup it had pressed into the desk.
+
+**The fix.** The camera compares the height of the cup with the height of the hand, from the moment the cup is picked
+up, over the last five pictures. In simulation that is within about 2.5 mm of the truth. Hove adds the slip to its laptop check,
+puts the cup down that much higher, and steps in above 15 mm. The same five branches now end with the cup safely on a mat.
+We then ran 1,654 saved local runs with Hove or "stop only" from this page again. Every one passed or failed as before. In 3
+hard bumps that had already failed, the cup now also tipped over.
+
+**What it does not show.** It covers this AI's eight actions, on four desks, with the cup, laptop and mats we chose. It says
+nothing about models that steer the joints directly. How fast the cup slips comes from how the simulator models grip, and
+a real gripper may differ.
+
 ## What the camera costs
 
 - **One more failure in the knock runs,** 14 instead of 13. The policy failed just after pick-up, when

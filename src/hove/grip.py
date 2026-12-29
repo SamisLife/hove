@@ -10,6 +10,9 @@ speed. The other way round costs the cup.
 """
 from __future__ import annotations
 
+from collections import deque
+from statistics import median
+
 STILL = 0.004  # rad per reading; jaws moving faster than this are still on their way
 
 
@@ -51,3 +54,31 @@ class Grip:
         elif self._for["nothing"] >= r.settle:
             self.holding = False
         return self.holding
+
+
+class Slip:
+    """How far a held cup has sunk in the grip since it was picked up, in metres, from the camera.
+
+    A cup can creep down a little every time it is moved or set down. The joints cannot tell, so without
+    this the gate would think the cup is higher than it is.
+    """
+
+    SHOTS = 5  # pictures to go by; one picture alone is a few millimetres off
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self.start: float | None = None
+        self.levels: deque[float] = deque(maxlen=self.SHOTS)
+        self.now = 0.0
+
+    def update(self, level: float | None) -> None:
+        """`level` is where the cup looked to be next to the hand, or None if this picture does not say."""
+        if level is None:
+            return  # keep the last answer: a cup does not climb back up
+        self.levels.append(level)
+        if len(self.levels) == self.SHOTS:
+            seen = median(self.levels)
+            self.start = seen if self.start is None else self.start
+            self.now = max(0.0, self.start - seen)

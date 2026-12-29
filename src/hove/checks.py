@@ -10,8 +10,12 @@ PAN_AXIS = np.array([0.0388353, 0.0])
 G = np.array([0.0, 0.0, 9.81])
 
 
-def pose_problems(q: np.ndarray, scene: Scene, holding: bool, tilt: bool = True) -> list[str]:
-    """Geometry checks on a batch of joint vectors. An empty list means every pose is fine."""
+def pose_problems(q: np.ndarray, scene: Scene, holding: bool, tilt: bool = True, slip: float = 0.0, leaving: bool = False) -> list[str]:
+    """Geometry checks on a batch of joint vectors. An empty list means every pose is fine.
+
+    `slip` is how far the cup has sunk in the grip. It is noticed bit by bit, so the cup can turn out to be
+    lower than allowed already. `leaving` accepts that for the first pose, as long as the rest go no lower.
+    """
     q = np.atleast_2d(q)
     L, W = scene.limits, scene.workspace
     out = []
@@ -30,13 +34,15 @@ def pose_problems(q: np.ndarray, scene: Scene, holding: bool, tilt: bool = True)
     if np.any(low[:, 4:] < W.desk_clearance) or np.any(P.grasp[:, 2] < 0.014 + W.desk_clearance):
         out.append("desk")
     bottom = P.cup[:, 2] - CUP_BELOW
-    if holding and np.any(bottom < -0.006):
+    if holding and np.any(bottom < -0.006):  # without the slip: a mat stops a cup that hangs low, and does no harm
         out.append("desk")
+    bottom = bottom - slip
+    start = bottom[0] - 0.003 if leaving and slip else np.inf
     for a in scene.keepouts:
         top = a.height + a.clearance
         hit = np.any(a.over(pts, 0.01) & (pts[..., 2] - rad * 0.8 < top))
         if holding:
-            hit |= np.any(a.over(P.cup, CUP_RADIUS) & (bottom < top))
+            hit |= np.any(a.over(P.cup, CUP_RADIUS) & (bottom < min(top, max(start, a.height + 0.002))))
         if hit:
             out.append(f"keepout:{a.name}")
     if holding and tilt and np.any(P.cup_tilt > L.tilt):
@@ -51,11 +57,11 @@ def slosh(q0: np.ndarray, q1: np.ndarray, q2: np.ndarray, dt: float) -> float:
     return float(np.arccos(np.clip(P.cup_up[1] @ up / np.linalg.norm(up), -1, 1)))
 
 
-def on_mat(q: np.ndarray, scene: Scene) -> str | None:
+def on_mat(q: np.ndarray, scene: Scene, slip: float = 0.0) -> str | None:
     """The set-down mat the cup is standing on or just above, if any."""
     P = Pose(q)
     c = P.cup[0]
-    if c[2] - CUP_BELOW > 0.012:
+    if c[2] - CUP_BELOW - slip > 0.012:
         return None
     az, r = np.arctan2(c[1], c[0] - PAN_AXIS[0]), np.hypot(c[0] - PAN_AXIS[0], c[1])
     for m in scene.set_down:

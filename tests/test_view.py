@@ -20,12 +20,12 @@ class Desk:
     def __init__(self, *bottles, shift=(0, 0, 0)):
         self.v, self.bottles, self.rng, self.shift = View(SCENE), list(bottles), np.random.default_rng(0), np.array(shift)
 
-    def picture(self, q, holding=True):
+    def picture(self, q, holding=True, sunk=0.0):
         o, d = self.v.pos + self.shift, self.v._rays
         far = np.where(d[:, 2] < 0, -o[2] / np.minimum(d[:, 2], -1e-9), 5.0)
         P = Pose(q)
         pts, rad = P.arm_points()
-        balls = [*zip(pts[0], rad)] + ([(P.cup[0] - [0, 0, CUP_BELOW / 2], CUP_RADIUS)] if holding else [])
+        balls = [*zip(pts[0], rad)] + ([(P.cup[0] - [0, 0, CUP_BELOW / 2 + sunk], CUP_RADIUS)] if holding else [])
         for x, y, r, h in self.bottles:
             balls += [(np.array([x, y, z]), r) for z in np.arange(r, h, r / 2)]
         for c, r in balls:
